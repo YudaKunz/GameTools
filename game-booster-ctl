@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""CLI ringan untuk mengontrol Game Booster di CachyOS Niri."""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/game-booster-{os.getuid()}")
+SOCKET_PATH = RUNTIME_DIR / "game-booster.sock"
+
+
+def send(payload: dict) -> dict:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(45.0)
+    try:
+        s.connect(str(SOCKET_PATH))
+        s.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        chunks = []
+        while True:
+            d = s.recv(65536)
+            if not d:
+                break
+            chunks.append(d)
+            if b"\n" in d:
+                break
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    finally:
+        s.close()
+
+
+def integrate_niri() -> None:
+    cfg = Path.home() / ".config" / "niri" / "config.kdl"
+    if not cfg.exists():
+        print(f"File {cfg} tidak ditemukan — integrasi Niri dilewati.")
+        return
+    txt = cfg.read_text(encoding="utf-8", errors="ignore")
+    if "id.yuda.GameBooster" in txt:
+        print("Window rule Game Booster sudah ada di ~/.config/niri/config.kdl.")
+    else:
+        bak = cfg.with_name("config.kdl.bak.gamebooster")
+        bak.write_text(txt, encoding="utf-8")
+        rule = (
+            "\n// --- Game Booster Floating Window ---\n"
+            "window-rule {\n"
+            '    match app-id="id.yuda.GameBooster"\n'
+            "    open-floating true\n"
+            "    default-column-width { fixed 960; }\n"
+            "    default-window-height { fixed 690; }\n"
+            "}\n"
+        )
+        cfg.write_text(txt.rstrip() + "\n" + rule, encoding="utf-8")
+        if shutil.which("niri"):
+            rc = subprocess.run(["niri", "validate"], capture_output=True, text=True, check=False)
+            if rc.returncode != 0:
+                cfg.write_text(bak.read_text(encoding="utf-8"), encoding="utf-8")
+                print("Validasi Niri gagal; config dikembalikan dari backup.")
+                if rc.stderr.strip():
+                    print(rc.stderr.strip())
+            else:
+                subprocess.run(["niri", "msg", "action", "load-config-file"], check=False)
+                print(f"Window rule Game Booster ditambahkan & Niri di-reload (backup: {bak.name}).")
+        else:
+            print(f"Window rule ditambahkan (backup: {bak.name}).")
+    print("\nOpsional — masukkan 2 baris ini ke blok binds { ... } Niri/iNiR:")
+    print('    Mod+G { spawn "/usr/bin/game-booster-ctl" "toggle"; }')
+    print('    Mod+Shift+G { spawn "/usr/bin/game-booster"; }')
+
+
+def main() -> None:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd == "integrate-niri":
+        integrate_niri()
+        return
+    if cmd == "gui":
+        subprocess.Popen(["/usr/bin/game-booster"], start_new_session=True)
+        return
+    if cmd == "toggle":
+        res = send({"cmd": "toggle_game"})
+        print(f"Mode sekarang: {res.get('mode', '?').upper()}")
+    elif cmd in ("game", "on"):
+        res = send({"cmd": "set_mode", "mode": "game", "manual": True})
+        print("Game Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd in ("idle", "balanced", "off"):
+        res = send({"cmd": "set_mode", "mode": "idle", "manual": True})
+        print("Balanced Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd == "coding":
+        res = send({"cmd": "set_mode", "mode": "coding", "manual": True})
+        print("Coding Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd == "media":
+        res = send({"cmd": "set_mode", "mode": "media", "manual": True})
+        print("Media Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd == "scan":
+        res = send({"cmd": "scan_games"})
+        print(f"Scan selesai: +{res.get('added', 0)} game baru (total {res.get('total', 0)})")
+    elif cmd == "rollback":
+        send({"cmd": "rollback"})
+        print("Rollback selesai.")
+    elif cmd == "json":
+        print(json.dumps(send({"cmd": "status"}), ensure_ascii=False))
+    elif cmd == "status":
+        st = send({"cmd": "status"})
+        if not st.get("ok"):
+            print("Daemon error:", st.get("error"))
+            sys.exit(1)
+        m = st["metrics"]
+        ag = st["active_game"]["name"] if st.get("active_game") else "-"
+        print(
+            f"Mode: {st['mode'].upper()} | Game: {ag} | "
+            f"CPU: {m['cpu_pct']}% ({m['cpu_mhz']}MHz, {m['cpu_temp']}°C) | "
+            f"RAM: {m['ram_used_gb']}/{m['ram_total_gb']}GB | "
+            f"GPU: {m['gpu_pct']}% ({m['gpu_cur_mhz']}/{m['gpu_max_mhz']}MHz)"
+        )
+    else:
+        print("Pakai: game-booster-ctl [status|json|gui|toggle|game|idle|coding|media|scan|rollback|integrate-niri]")
+
+
+if __name__ == "__main__":
+    main()

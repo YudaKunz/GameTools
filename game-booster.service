@@ -1,0 +1,12 @@
+[Unit]
+Description=Game Booster Daemon (CachyOS Niri)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/lib/game-booster/daemon.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

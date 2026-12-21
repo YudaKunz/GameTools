@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ACTION="${1:-status}"
+SUDOERS_FILE="/etc/sudoers.d/game-booster"
+HELPER="/usr/lib/game-booster/helper.py"
+
+case "$ACTION" in
+    enable)
+        if [[ $EUID -ne 0 ]]; then
+            echo "Jalankan dengan sudo: sudo game-booster-setup-boost enable"
+            exit 1
+        fi
+        TARGET_USER="${SUDO_USER:-}"
+        if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+            echo "Jalankan lewat sudo dari user biasa, bukan langsung dari root."
+            exit 1
+        fi
+        if [[ ! -f "$HELPER" ]]; then
+            echo "Helper tidak ditemukan di ${HELPER}."
+            exit 1
+        fi
+        printf '%s ALL=(root) NOPASSWD: %s\n' "$TARGET_USER" "$HELPER" > "$SUDOERS_FILE"
+        chmod 0440 "$SUDOERS_FILE"
+        if ! visudo -cf "$SUDOERS_FILE"; then
+            rm -f "$SUDOERS_FILE"
+            echo "Validasi sudoers gagal, dibatalkan."
+            exit 1
+        fi
+        echo "Deep Boost aktif untuk user '${TARGET_USER}'."
+        echo "Jalankan sebagai user biasa: systemctl --user restart game-booster.service"
+        ;;
+    disable)
+        if [[ $EUID -ne 0 ]]; then
+            echo "Jalankan dengan sudo: sudo game-booster-setup-boost disable"
+            exit 1
+        fi
+        rm -f "$SUDOERS_FILE"
+        echo "Deep Boost dinonaktifkan."
+        echo "Jalankan sebagai user biasa: systemctl --user restart game-booster.service"
+        ;;
+    status)
+        if [[ -f "$SUDOERS_FILE" ]]; then
+            echo "Deep Boost: KONFIGURASI ADA (${SUDOERS_FILE})"
+        else
+            echo "Deep Boost: BELUM AKTIF (jalankan: sudo game-booster-setup-boost enable)"
+        fi
+        ;;
+    *)
+        echo "Pakai: game-booster-setup-boost [enable|disable|status]"
+        exit 2
+        ;;
+esac

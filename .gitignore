@@ -1,0 +1,25 @@
+# Cadangan & cache lokal
+_backup_lama/
+*.bak
+*.tmp
+__pycache__/
+*.py[cod]
+
+# Hasil build paket (diunggah sebagai Release Asset, bukan commit git)
+src/
+pkg/
+dist/
+build/
+dist_release/
+*.pkg.tar.zst
+*.pkg.tar.xz
+*.spec
+*.zip
+
+# Konfigurasi & kredensial lokal
+release_config.json
+.env
+*.env
+*.token
+*.key
+*.pem

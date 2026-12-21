@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Game Booster
+GenericName=Game Mode Switcher
+Comment=Auto .exe Game Mode, Hardware Monitor & Optimizer untuk CachyOS Niri
+Exec=/usr/bin/game-booster
+Icon=game-booster
+Terminal=false
+Type=Application
+Categories=Game;Utility;System;
+Keywords=game;booster;gamemode;fps;exe;niri;
+StartupWMClass=id.yuda.GameBooster

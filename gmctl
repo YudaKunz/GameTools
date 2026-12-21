@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""CLI ringan untuk mengontrol Niri GameMode Switcher Daemon."""
+
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/niri-gamemode-{os.getuid()}")
+SOCKET_PATH = RUNTIME_DIR / "niri-gamemode.sock"
+
+
+def send(payload: dict) -> dict:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(4.0)
+    try:
+        s.connect(str(SOCKET_PATH))
+        s.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        chunks = []
+        while True:
+            d = s.recv(65536)
+            if not d:
+                break
+            chunks.append(d)
+            if b"\n" in d:
+                break
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    finally:
+        s.close()
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+
+    if cmd == "toggle":
+        res = send({"cmd": "toggle_game"})
+        print(f"Mode sekarang: {res.get('mode', '?').upper()}")
+    elif cmd in ("game", "on"):
+        res = send({"cmd": "set_mode", "mode": "game", "manual": True})
+        print("Game Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd in ("idle", "balanced", "off"):
+        res = send({"cmd": "set_mode", "mode": "idle", "manual": True})
+        print("Balanced Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd == "coding":
+        res = send({"cmd": "set_mode", "mode": "coding", "manual": True})
+        print("Coding Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd == "media":
+        res = send({"cmd": "set_mode", "mode": "media", "manual": True})
+        print("Media Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+    elif cmd == "scan":
+        res = send({"cmd": "scan_games"})
+        print(f"Scan selesai: +{res.get('added', 0)} game baru (total {res.get('total', 0)})")
+    elif cmd == "rollback":
+        send({"cmd": "rollback"})
+        print("Rollback selesai.")
+    elif cmd == "json":
+        print(json.dumps(send({"cmd": "status"}), ensure_ascii=False))
+    elif cmd == "status":
+        st = send({"cmd": "status"})
+        if not st.get("ok"):
+            print("Daemon error:", st.get("error"))
+            sys.exit(1)
+        m = st["metrics"]
+        ag = st["active_game"]["name"] if st.get("active_game") else "-"
+        print(
+            f"Mode: {st['mode'].upper()} | Game: {ag} | "
+            f"CPU: {m['cpu_pct']}% ({m['cpu_mhz']}MHz, {m['cpu_temp']}°C) | "
+            f"RAM: {m['ram_used_gb']}/{m['ram_total_gb']}GB | "
+            f"GPU: {m['gpu_pct']}% ({m['gpu_cur_mhz']}/{m['gpu_max_mhz']}MHz)"
+        )
+    else:
+        print("Pakai: gmctl [status|json|toggle|game|idle|coding|media|scan|rollback]")
+
+
+if __name__ == "__main__":
+    main()
