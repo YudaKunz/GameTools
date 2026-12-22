@@ -1,4 +1,4 @@
-"""Game Booster Pro v1.0.0 — Windows 10/11 Native Edition
+"""Game Booster Pro v1.1.0 — Windows 10/11 Native Edition
 Copyright (c) 2026 Yuda Dev Software (Pembuat: Yuda)
 Licensed under the MIT License. See LICENSE file.
 """
@@ -26,7 +26,7 @@ if sys.platform != "win32":
 import winreg
 
 APP_NAME = "Game Booster Pro"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_DEV = "Yuda Dev Software"
 APP_AUTHOR = "Yuda"
 APP_COPYRIGHT = "© 2026 Yuda Dev Software"

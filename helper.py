@@ -82,15 +82,16 @@ def _gbp_caller_uid() -> int | None:
 
 
 def _gbp_cpu_dirs() -> list[Path]:
-    dirs = [
+    return [
         d for d in sorted(Path("/sys/devices/system/cpu").glob("cpu[0-9]*/cpufreq"))
         if (d / "scaling_min_freq").is_file() and (d / "scaling_max_freq").is_file()
     ]
-    return dirs
 
 
 def _gbp_cpu_freq_info() -> dict:
     dirs = _gbp_cpu_dirs()
+    boost_p = Path("/sys/devices/system/cpu/cpufreq/boost")
+    turbo_p = Path("/sys/devices/system/cpu/intel_pstate/no_turbo")
     info = {
         "hw_min_khz": 800000,
         "hw_max_khz": 2400000,
@@ -99,11 +100,11 @@ def _gbp_cpu_freq_info() -> dict:
         "cur_max_khz": None,
         "avail_khz": [],
         "driver": "-",
-        "pstate_status": "-",
+        "pstate_status": _gbp_read(Path("/sys/devices/system/cpu/intel_pstate/status")) or "-",
+        "boost": _gbp_read(boost_p) if boost_p.is_file() else None,
+        "no_turbo": _gbp_read(turbo_p) if turbo_p.is_file() else None,
+        "multiplier_locked": True,
     }
-    pstate_st = _gbp_read(Path("/sys/devices/system/cpu/intel_pstate/status"))
-    if pstate_st:
-        info["pstate_status"] = pstate_st
     if not dirs:
         return info
     d0 = dirs[0]
@@ -119,8 +120,7 @@ def _gbp_cpu_freq_info() -> dict:
     info["driver"] = _gbp_read(d0 / "scaling_driver") or "-"
     raw_avail = _gbp_read(d0 / "scaling_available_frequencies")
     if raw_avail:
-        vals = sorted({int(x) for x in raw_avail.split() if x.isdigit()})
-        info["avail_khz"] = vals
+        info["avail_khz"] = sorted({int(x) for x in raw_avail.split() if x.isdigit()})
     return info
 
 
@@ -182,8 +182,7 @@ def _gbp_apply_cpu_freqs(min_mhz: int, max_mhz: int) -> dict:
 def _gbp_restore_cpu_freqs(saved: dict) -> None:
     saved_min = saved.get("cpu_min") or {}
     saved_max = saved.get("cpu_max") or {}
-    all_keys = sorted(set(saved_min.keys()) | set(saved_max.keys()))
-    for d_str in all_keys:
+    for d_str in sorted(set(saved_min.keys()) | set(saved_max.keys())):
         d = Path(d_str)
         f_min = d / "scaling_min_freq"
         f_max = d / "scaling_max_freq"
@@ -206,11 +205,212 @@ def _gbp_restore_cpu_freqs(saved: dict) -> None:
             _gbp_write_bounds_safe(pstate / "min_perf_pct", pstate / "max_perf_pct", int(pmin), int(pmax))
 
 
+def _gbp_rapl_dirs() -> list[Path]:
+    found: list[Path] = []
+    for pat in (
+        "/sys/class/powercap/intel-rapl/intel-rapl:*",
+        "/sys/class/powercap/intel-rapl-mmio/intel-rapl-mmio:*",
+    ):
+        for d in sorted(Path("/").glob(pat.lstrip("/"))):
+            if not d.is_dir():
+                continue
+            nm = (_gbp_read(d / "name") or "").lower()
+            if nm == "package-0" and (d / "constraint_0_power_limit_uw").is_file():
+                found.append(d)
+    return found
+
+
+def _gbp_rapl_info() -> dict:
+    dirs = _gbp_rapl_dirs()
+    if not dirs:
+        return {
+            "present": False,
+            "path": None,
+            "pl1_uw": None,
+            "pl1_max_uw": None,
+            "pl2_uw": None,
+            "pl2_max_uw": None,
+            "headroom": False,
+            "status": "not_present",
+        }
+    d = dirs[0]
+    pl1 = read_int(d / "constraint_0_power_limit_uw")
+    pl1_max = read_int(d / "constraint_0_max_power_uw")
+    pl2 = read_int(d / "constraint_1_power_limit_uw")
+    pl2_max = read_int(d / "constraint_1_max_power_uw")
+    # Hanya izinkan kenaikan PL1 sampai max_power_uw resmi vendor (anti-nilai anomali)
+    safe_cap = None
+    if pl1 and pl1_max and pl1_max > pl1:
+        safe_cap = min(pl1_max, pl1 * 2, 250_000_000)
+    return {
+        "present": True,
+        "path": str(d),
+        "pl1_uw": pl1,
+        "pl1_max_uw": pl1_max,
+        "pl2_uw": pl2,
+        "pl2_max_uw": pl2_max,
+        "safe_cap_uw": safe_cap,
+        "headroom": safe_cap is not None,
+        "status": "unlocked_headroom" if safe_cap is not None else "locked_or_at_spec",
+    }
+
+
+def _gbp_apply_rapl_spec(enable: bool, saved: dict) -> dict:
+    saved.setdefault("rapl", {})
+    if enable:
+        applied = []
+        for d in _gbp_rapl_dirs():
+            f_pl1 = d / "constraint_0_power_limit_uw"
+            pl1 = read_int(f_pl1)
+            pl1_max = read_int(d / "constraint_0_max_power_uw")
+            key = str(f_pl1)
+            if pl1 and key not in saved["rapl"]:
+                saved["rapl"][key] = str(pl1)
+            base_pl1 = int(saved["rapl"].get(key, pl1 or 0))
+            if base_pl1 > 0 and pl1_max and pl1_max > base_pl1:
+                target = min(pl1_max, base_pl1 * 2, 250_000_000)
+                if _gbp_write(f_pl1, str(target)):
+                    after = read_int(f_pl1)
+                    if after and after > base_pl1:
+                        applied.append({"path": key, "uw": after})
+        return {"ok": len(applied) > 0, "applied": applied}
+
+    # enable == False -> kembalikan nilai pabrik
+    restored = 0
+    for key, old_v in list((saved.get("rapl") or {}).items()):
+        if old_v and str(old_v).isdigit():
+            if _gbp_write(Path(key), str(old_v)):
+                restored += 1
+    return {"ok": True, "restored": restored}
+
+
+def _gbp_gpu_freq_info() -> dict:
+    import shutil as _sh
+    gt = find_intel_gt_dir()
+    info = {
+        "vendor": "unknown",
+        "dir": None,
+        "prefix": "",
+        "min": None,
+        "cur": None,
+        "act": None,
+        "max": None,
+        "boost": None,
+        "rp0": None,
+        "rpn": None,
+    }
+    if gt is None:
+        if any(Path("/sys/class/drm").glob("card*/device/pp_od_clk_voltage")):
+            info["vendor"] = "amdgpu_od"
+        elif _sh.which("nvidia-smi"):
+            info["vendor"] = "nvidia"
+        return info
+    pfx = "rps_" if (gt / "rps_min_freq_mhz").exists() else "gt_"
+    info["vendor"] = "intel_i915"
+    info["dir"] = str(gt)
+    info["prefix"] = pfx
+    info["min"] = read_int(gt / f"{pfx}min_freq_mhz")
+    info["cur"] = read_int(gt / f"{pfx}cur_freq_mhz")
+    info["act"] = read_int(gt / f"{pfx}act_freq_mhz")
+    info["max"] = read_int(gt / f"{pfx}max_freq_mhz")
+    info["boost"] = read_int(gt / f"{pfx}boost_freq_mhz")
+    info["rp0"] = read_int(gt / f"{pfx}RP0_freq_mhz")
+    info["rpn"] = read_int(gt / f"{pfx}RPn_freq_mhz")
+    return info
+
+
+def _gbp_apply_gpu_clocks(req_mhz: int, unlock_max_boost: bool = False) -> int | None:
+    gt = find_intel_gt_dir()
+    if gt is None:
+        return None
+    pfx = "rps_" if (gt / "rps_min_freq_mhz").exists() else "gt_"
+    f_min = gt / f"{pfx}min_freq_mhz"
+    f_max = gt / f"{pfx}max_freq_mhz"
+    f_boost = gt / f"{pfx}boost_freq_mhz"
+    f_rp0 = gt / f"{pfx}RP0_freq_mhz"
+    f_rpn = gt / f"{pfx}RPn_freq_mhz"
+    rp0 = read_int(f_rp0)
+    rpn = read_int(f_rpn)
+    if rp0 is None or rpn is None:
+        return None
+
+    if unlock_max_boost:
+        if f_max.exists():
+            _gbp_write(f_max, str(rp0))
+        if f_boost.exists():
+            _gbp_write(f_boost, str(rp0))
+
+    cur_max = read_int(f_max) or rp0
+    cap = rp0 if unlock_max_boost else min(rp0, cur_max)
+    if req_mhz <= 0:
+        return rpn if _gbp_write(f_min, str(rpn)) else None
+    snapped = (max(rpn, min(int(req_mhz), cap)) // 50) * 50
+    target = max(rpn, min(snapped, cap))
+    if target > cur_max and f_max.exists():
+        _gbp_write(f_max, str(target))
+    return target if _gbp_write(f_min, str(target)) else None
+
+
+def _gbp_oc_caps() -> dict:
+    cpu = _gbp_cpu_freq_info()
+    gpu = _gbp_gpu_freq_info()
+    rapl = _gbp_rapl_info()
+    epb_files = sorted(Path("/sys/devices/system/cpu").glob("cpu[0-9]*/power/energy_perf_bias"))
+    return {
+        "ok": True,
+        "cpu": {
+            "hw_min_mhz": round(cpu["hw_min_khz"] / 1000),
+            "hw_max_mhz": round(cpu["hw_max_khz"] / 1000),
+            "min_mhz": round(cpu["cur_min_khz"] / 1000) if cpu["cur_min_khz"] else None,
+            "cur_mhz": round(cpu["cur_khz"] / 1000) if cpu["cur_khz"] else None,
+            "max_mhz": round(cpu["cur_max_khz"] / 1000) if cpu["cur_max_khz"] else None,
+            "driver": cpu["driver"],
+            "boost": cpu["boost"],
+            "no_turbo": cpu["no_turbo"],
+            "epb_available": bool(epb_files),
+            "epb": _gbp_read(epb_files[0]) if epb_files else None,
+            "multiplier_locked": cpu["multiplier_locked"],
+        },
+        "gpu": gpu,
+        "rapl": rapl,
+    }
+
+
 def cmd_cpu_freq_cap(min_mhz: int, max_mhz: int) -> int:
     import json as _json
     res = _gbp_apply_cpu_freqs(max(0, int(min_mhz)), max(0, int(max_mhz)))
     print(_json.dumps(res))
     return 0 if res.get("ok") else 1
+
+
+def cmd_gpu_temp_cap(mhz: int) -> int:
+    import json as _json
+    applied = _gbp_apply_gpu_clocks(max(0, int(mhz)), unlock_max_boost=False)
+    print(_json.dumps({"ok": applied is not None, "gpu_floor_mhz": applied}))
+    return 0 if applied is not None else 1
+
+
+def cmd_rapl_cap(mode: str) -> int:
+    import json as _json
+    state_file = Path("/run/game-booster-force.json")
+    saved: dict = {}
+    if state_file.is_file():
+        try:
+            saved = _json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+    if mode == "off":
+        res = _gbp_apply_rapl_spec(False, saved)
+        print(_json.dumps(res))
+        return 0
+    print(_json.dumps({"ok": False, "error": "Mode rapl-cap tidak didukung"}))
+    return 2
+
+
+def cmd_oc_info() -> int:
+    import json as _json
+    print(_json.dumps(_gbp_oc_caps()))
+    return 0
 
 
 def _gbp_find_pids(caller_uid: int | None = None) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
@@ -225,7 +425,7 @@ def _gbp_find_pids(caller_uid: int | None = None) -> tuple[list[tuple[int, str]]
     }
     skip_words = (
         "game-booster", "niri-gamemode", "helper.py",
-        "patch_gb_pro", "patch_cpu_freq", "patch_force_perf", "steamwebhelper", "discord",
+        "patch_gb_pro", "patch_cpu_freq", "patch_overclock", "patch_force_perf", "steamwebhelper", "discord",
     )
     bg_comms = {
         "firefox", "isolated web co", "webextensions", "web content",
@@ -298,35 +498,6 @@ def _gbp_set_pid_prio(pid: int, nice_val: int, io_class: int, io_prio: int = 0) 
             _gbp_run(base + ["-p", *[str(t) for t in tids[i : i + 40]]], timeout=2)
 
 
-def _gbp_apply_gpu_floor(req_mhz: int) -> int | None:
-    gt = find_intel_gt_dir()
-    if gt is None:
-        return None
-    is_rps = (gt / "rps_min_freq_mhz").exists()
-    f_min = gt / ("rps_min_freq_mhz" if is_rps else "gt_min_freq_mhz")
-    f_rp0 = gt / ("rps_RP0_freq_mhz" if is_rps else "gt_RP0_freq_mhz")
-    f_rpn = gt / ("rps_RPn_freq_mhz" if is_rps else "gt_RPn_freq_mhz")
-    f_max = gt / ("rps_max_freq_mhz" if is_rps else "gt_max_freq_mhz")
-    rp0 = read_int(f_rp0)
-    rpn = read_int(f_rpn)
-    cur_max = read_int(f_max) or rp0
-    if rp0 is None or rpn is None:
-        return None
-    if req_mhz <= 0:
-        return rpn if _gbp_write(f_min, str(rpn)) else None
-    cap = min(rp0, cur_max or rp0)
-    snapped = (max(rpn, min(req_mhz, cap)) // 50) * 50
-    target = max(rpn, min(snapped, cap))
-    return target if _gbp_write(f_min, str(target)) else None
-
-
-def cmd_gpu_temp_cap(mhz: int) -> int:
-    import json as _json
-    applied = _gbp_apply_gpu_floor(max(0, min(650, int(mhz))))
-    print(_json.dumps({"ok": applied is not None, "gpu_floor_mhz": applied}))
-    return 0 if applied is not None else 1
-
-
 def cmd_boost_pid(pid: int, nice_val: int) -> int:
     if pid <= 1:
         return 2
@@ -351,6 +522,7 @@ def cmd_force_perf(
     set_cpu_gov: int = 1,
     cpu_min_mhz: int = 0,
     cpu_max_mhz: int = 0,
+    oc_sustained_boost: int = 0,
 ) -> int:
     import json as _json
     import os as _os
@@ -361,6 +533,7 @@ def cmd_force_perf(
     ppc_bin = _sh.which("powerprofilesctl")
     swap_path = Path("/proc/sys/vm/swappiness")
     turbo_path = Path("/sys/devices/system/cpu/intel_pstate/no_turbo")
+    boost_path = Path("/sys/devices/system/cpu/cpufreq/boost")
     pstate_dir = Path("/sys/devices/system/cpu/intel_pstate")
     caller_uid = _gbp_caller_uid()
 
@@ -379,11 +552,15 @@ def cmd_force_perf(
             saved = {
                 "governors": {},
                 "epps": {},
+                "epb": {},
                 "no_turbo": _gbp_read(turbo_path) if turbo_path.exists() else None,
+                "cpufreq_boost": _gbp_read(boost_path) if boost_path.exists() else None,
                 "swappiness": _gbp_read(swap_path),
                 "gpu_min": {},
+                "gpu_state": {},
                 "cpu_min": {},
                 "cpu_max": {},
+                "rapl": {},
                 "pstate_min_pct": _gbp_read(pstate_dir / "min_perf_pct") if (pstate_dir / "min_perf_pct").is_file() else None,
                 "pstate_max_pct": _gbp_read(pstate_dir / "max_perf_pct") if (pstate_dir / "max_perf_pct").is_file() else None,
                 "ananicy_was_active": False,
@@ -406,6 +583,10 @@ def cmd_force_perf(
                 cur = _gbp_read(ef)
                 if cur:
                     saved["epps"][str(ef)] = cur
+            for bf in sorted(Path("/sys/devices/system/cpu").glob("cpu[0-9]*/power/energy_perf_bias")):
+                cur = _gbp_read(bf)
+                if cur is not None:
+                    saved["epb"][str(bf)] = cur
             for d in _gbp_cpu_dirs():
                 cmin = _gbp_read(d / "scaling_min_freq")
                 cmax = _gbp_read(d / "scaling_max_freq")
@@ -415,13 +596,16 @@ def cmd_force_perf(
                     saved["cpu_max"][str(d)] = cmax
             gt = find_intel_gt_dir()
             if gt is not None:
-                is_rps = (gt / "rps_min_freq_mhz").exists()
-                f_min = gt / ("rps_min_freq_mhz" if is_rps else "gt_min_freq_mhz")
-                cur_min = _gbp_read(f_min)
-                if cur_min:
-                    saved["gpu_min"][str(f_min)] = cur_min
+                pfx = "rps_" if (gt / "rps_min_freq_mhz").exists() else "gt_"
+                for fn in (f"{pfx}min_freq_mhz", f"{pfx}max_freq_mhz", f"{pfx}boost_freq_mhz"):
+                    fp = gt / fn
+                    val = _gbp_read(fp) if fp.exists() else None
+                    if val:
+                        saved["gpu_state"][str(fp)] = val
+                        if fn.endswith("min_freq_mhz"):
+                            saved["gpu_min"][str(fp)] = val
         else:
-            for k in ("governors", "epps", "gpu_min", "cpu_min", "cpu_max", "boosted", "demoted"):
+            for k in ("governors", "epps", "epb", "gpu_min", "gpu_state", "cpu_min", "cpu_max", "rapl", "boosted", "demoted"):
                 saved.setdefault(k, {})
 
         # 1. ananicy-cpp
@@ -432,8 +616,8 @@ def cmd_force_perf(
             elif not pause_ananicy and rc != 0:
                 _gbp_run([sysctl_bin, "start", "ananicy-cpp"], timeout=5)
 
-        # 2. CPU governor / EPP / Turbo / power profile
-        if set_cpu_gov:
+        # 2. CPU governor / EPP / Turbo / Boost
+        if set_cpu_gov or oc_sustained_boost:
             if not already_active and ppc_bin:
                 _gbp_run([ppc_bin, "set", "performance"], timeout=4)
             for gf in sorted(Path("/sys/devices/system/cpu").glob("cpu*/cpufreq/scaling_governor")):
@@ -444,6 +628,8 @@ def cmd_force_perf(
                     _gbp_write(ef, "performance")
             if turbo_path.exists():
                 _gbp_write(turbo_path, "0")
+            if boost_path.exists():
+                _gbp_write(boost_path, "1")
         elif already_active:
             for gf, old_v in saved["governors"].items():
                 _gbp_write(Path(gf), old_v)
@@ -451,26 +637,39 @@ def cmd_force_perf(
                 _gbp_write(Path(ef), old_v)
             if saved.get("no_turbo") is not None and turbo_path.exists():
                 _gbp_write(turbo_path, str(saved["no_turbo"]))
+            if saved.get("cpufreq_boost") is not None and boost_path.exists():
+                _gbp_write(boost_path, str(saved["cpufreq_boost"]))
             if ppc_bin and saved.get("power_profile"):
                 _gbp_run([ppc_bin, "set", saved["power_profile"]], timeout=4)
 
-        # 3. Custom CPU Min/Max MHz (setelah governor agar tidak tertimpa)
+        # 3. Max Sustained Boost: EPB=0 + RAPL PL1 max_power_uw resmi vendor (bila dibuka BIOS)
+        rapl_res = {"ok": False, "applied": []}
+        if oc_sustained_boost:
+            for bf in sorted(Path("/sys/devices/system/cpu").glob("cpu[0-9]*/power/energy_perf_bias")):
+                _gbp_write(bf, "0")
+            rapl_res = _gbp_apply_rapl_spec(True, saved)
+        elif already_active:
+            for bf, old_v in (saved.get("epb") or {}).items():
+                _gbp_write(Path(bf), str(old_v))
+            _gbp_apply_rapl_spec(False, saved)
+
+        # 4. Custom CPU Min/Max MHz
         cpu_freq_res = None
         if cpu_min_mhz > 0 or cpu_max_mhz > 0:
             cpu_freq_res = _gbp_apply_cpu_freqs(cpu_min_mhz, cpu_max_mhz)
         elif already_active:
             _gbp_restore_cpu_freqs(saved)
 
-        # 4. Swappiness
+        # 5. Swappiness
         if set_swappiness:
             _gbp_write(swap_path, "10")
         elif already_active and saved.get("swappiness") is not None:
             _gbp_write(swap_path, str(saved["swappiness"]))
 
-        # 5. GPU clock floor
-        applied_gpu = _gbp_apply_gpu_floor(gpu_mhz)
+        # 6. GPU clock floor + max/boost ke RP0
+        applied_gpu = _gbp_apply_gpu_clocks(gpu_mhz, unlock_max_boost=bool(oc_sustained_boost))
 
-        # 6. Thread priority game & demote background
+        # 7. Thread priority game & demote background
         games, bgs = _gbp_find_pids(caller_uid)
         if boost_threads:
             for pid, comm in games:
@@ -516,17 +715,21 @@ def cmd_force_perf(
             "state": "on",
             "gpu_floor_mhz": applied_gpu,
             "cpu_freq": cpu_freq_res,
+            "rapl": rapl_res,
             "boosted_games": [f"{p}:{c}" for p, c in games] if boost_threads else [],
             "demoted_bg": len(bgs) if demote_bg else 0,
         }))
         return 0
 
-    # state == "off": kembalikan semua setelan
+    # state == "off": kembalikan semua setelan pabrik
     if state_file.is_file():
         try:
             saved = _json.loads(state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
+        _gbp_apply_rapl_spec(False, saved)
+        for bf, old_v in (saved.get("epb") or {}).items():
+            _gbp_write(Path(bf), str(old_v))
         _gbp_restore_cpu_freqs(saved)
         for gf, old_v in (saved.get("governors") or {}).items():
             _gbp_write(Path(gf), old_v)
@@ -534,10 +737,13 @@ def cmd_force_perf(
             _gbp_write(Path(ef), old_v)
         if saved.get("no_turbo") is not None and turbo_path.exists():
             _gbp_write(turbo_path, str(saved["no_turbo"]))
+        if saved.get("cpufreq_boost") is not None and boost_path.exists():
+            _gbp_write(boost_path, str(saved["cpufreq_boost"]))
         if saved.get("swappiness") is not None:
             _gbp_write(swap_path, str(saved["swappiness"]))
-        for f_min, old_v in (saved.get("gpu_min") or {}).items():
-            _gbp_write(Path(f_min), str(old_v))
+        gpu_restore = saved.get("gpu_state") or saved.get("gpu_min") or {}
+        for fp, old_v in gpu_restore.items():
+            _gbp_write(Path(fp), str(old_v))
         if ppc_bin and saved.get("power_profile"):
             _gbp_run([ppc_bin, "set", saved["power_profile"]], timeout=4)
         for key, meta in (saved.get("boosted") or {}).items():
@@ -587,19 +793,20 @@ def main() -> int:
         ).returncode
 
     # === GB_PRO_CLI_START ===
-    if action == "force-perf" and 3 <= len(sys.argv) <= 11 and sys.argv[2] in ("on", "off"):
+    if action == "force-perf" and 3 <= len(sys.argv) <= 12 and sys.argv[2] in ("on", "off"):
         def _arg_int(idx: int, default: int) -> int:
             return int(sys.argv[idx]) if len(sys.argv) > idx and sys.argv[idx].isdigit() else default
         return cmd_force_perf(
             sys.argv[2],
-            max(0, min(650, _arg_int(3, 450))),
+            max(0, min(5000, _arg_int(3, 450))),
             1 if _arg_int(4, 1) else 0,
             1 if _arg_int(5, 1) else 0,
             1 if _arg_int(6, 1) else 0,
             1 if _arg_int(7, 1) else 0,
             1 if _arg_int(8, 1) else 0,
-            max(0, min(6000, _arg_int(9, 0))),
-            max(0, min(6000, _arg_int(10, 0))),
+            max(0, min(10000, _arg_int(9, 0))),
+            max(0, min(10000, _arg_int(10, 0))),
+            1 if _arg_int(11, 0) else 0,
         )
 
     if action == "cpu-freq-cap" and len(sys.argv) == 4 and sys.argv[2].isdigit() and sys.argv[3].isdigit():
@@ -607,6 +814,12 @@ def main() -> int:
 
     if action == "gpu-temp-cap" and len(sys.argv) == 3 and sys.argv[2].isdigit():
         return cmd_gpu_temp_cap(int(sys.argv[2]))
+
+    if action == "rapl-cap" and len(sys.argv) == 3:
+        return cmd_rapl_cap(sys.argv[2])
+
+    if action == "oc-info" and len(sys.argv) == 2:
+        return cmd_oc_info()
 
     if action == "boost-pid" and len(sys.argv) == 4 and sys.argv[2].isdigit():
         try:

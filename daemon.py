@@ -1984,7 +1984,6 @@ def _gbp_install_daemon_hooks() -> None:
         "org.prismlauncher.PrismLauncher",
         "org.vinegarhq.Sober",
     )
-    valid_mhz = (0, 400, 450, 500, 650)
 
     state_lock = _th.Lock()
     runtime = {
@@ -1998,6 +1997,8 @@ def _gbp_install_daemon_hooks() -> None:
         "gpu_floor_mhz": None,
         "sudo_pro_ok": True,
         "last_error": "",
+        "rapl_cache": {},
+        "rapl_cache_ts": 0.0,
     }
 
     def _run(cmd: list[str], timeout: int = 5) -> tuple[int, str, str]:
@@ -2031,7 +2032,7 @@ def _gbp_install_daemon_hooks() -> None:
         return [a for a in flatpak_targets if a in inst]
 
     def _check_crocus() -> bool:
-        for app in ("org.polymc.PolyMC", "org.prismlauncher.PrismLauncher", "org.vinegarhq.Sober"):
+        for app in flatpak_targets:
             ov = _P.home() / f".local/share/flatpak/overrides/{app}"
             if ov.is_file():
                 try:
@@ -2048,29 +2049,83 @@ def _gbp_install_daemon_hooks() -> None:
         except OSError:
             return "-"
 
-    def _read_khz_mhz(path: _P) -> int | None:
+    def _read_int(path: _P) -> int | None:
         try:
             raw = path.read_text(encoding="utf-8", errors="ignore").strip()
-            return round(int(raw) / 1000) if raw.isdigit() else None
+            return int(raw) if raw.isdigit() else None
         except OSError:
             return None
 
+    def _read_khz_mhz(path: _P) -> int | None:
+        v = _read_int(path)
+        return round(v / 1000) if v is not None else None
+
     def _read_cpu_clocks() -> dict:
-        out = {"hw_min": 800, "hw_max": 2400, "min": None, "cur": None, "max": None, "driver": "-"}
+        out = {"hw_min": 800, "hw_max": 2400, "min": None, "cur": None, "max": None, "driver": "-", "epb": None, "no_turbo": None, "boost": None}
         d0 = _P("/sys/devices/system/cpu/cpu0/cpufreq")
-        if not d0.is_dir():
-            return out
-        hm = _read_khz_mhz(d0 / "cpuinfo_min_freq")
-        hx = _read_khz_mhz(d0 / "cpuinfo_max_freq")
-        if hm:
-            out["hw_min"] = hm
-        if hx:
-            out["hw_max"] = hx
-        out["min"] = _read_khz_mhz(d0 / "scaling_min_freq")
-        out["cur"] = _read_khz_mhz(d0 / "scaling_cur_freq")
-        out["max"] = _read_khz_mhz(d0 / "scaling_max_freq")
-        out["driver"] = _read_first_line(str(d0 / "scaling_driver"))
+        if d0.is_dir():
+            hm = _read_khz_mhz(d0 / "cpuinfo_min_freq")
+            hx = _read_khz_mhz(d0 / "cpuinfo_max_freq")
+            if hm:
+                out["hw_min"] = hm
+            if hx:
+                out["hw_max"] = hx
+            out["min"] = _read_khz_mhz(d0 / "scaling_min_freq")
+            out["cur"] = _read_khz_mhz(d0 / "scaling_cur_freq")
+            out["max"] = _read_khz_mhz(d0 / "scaling_max_freq")
+            out["driver"] = _read_first_line(str(d0 / "scaling_driver"))
+        epb0 = _P("/sys/devices/system/cpu/cpu0/power/energy_perf_bias")
+        if epb0.is_file():
+            out["epb"] = _read_first_line(str(epb0))
+        nt = _P("/sys/devices/system/cpu/intel_pstate/no_turbo")
+        if nt.is_file():
+            out["no_turbo"] = _read_first_line(str(nt))
+        bt = _P("/sys/devices/system/cpu/cpufreq/boost")
+        if bt.is_file():
+            out["boost"] = _read_first_line(str(bt))
         return out
+
+    def _read_gpu_clocks() -> dict:
+        out = {"vendor": "unknown", "min": None, "cur": None, "act": None, "max": None, "boost": None, "rp0": 650, "rpn": 100}
+        for base in sorted(_P("/sys/class/drm").glob("card[0-9]*")):
+            if "-" in base.name:
+                continue
+            for pfx, sub in (("rps_", base / "gt/gt0"), ("gt_", base)):
+                if (sub / f"{pfx}min_freq_mhz").is_file():
+                    out["vendor"] = "intel_i915"
+                    for k, fn in (
+                        ("min", "min"),
+                        ("cur", "cur"),
+                        ("act", "act"),
+                        ("max", "max"),
+                        ("boost", "boost"),
+                        ("rp0", "RP0"),
+                        ("rpn", "RPn"),
+                    ):
+                        val = _read_int(sub / f"{pfx}{fn}_freq_mhz")
+                        if val is not None:
+                            out[k] = val
+                    return out
+        if any(_P("/sys/class/drm").glob("card*/device/pp_od_clk_voltage")):
+            out["vendor"] = "amdgpu_od"
+        elif _sh.which("nvidia-smi"):
+            out["vendor"] = "nvidia"
+        return out
+
+    def _read_oc_caps_cached() -> dict:
+        now = _time.monotonic()
+        if now - runtime["rapl_cache_ts"] < 10.0 and runtime["rapl_cache"]:
+            return runtime["rapl_cache"]
+        rc, out, _ = _run(["sudo", "-n", helper_bin, "oc-info"], timeout=4)
+        if rc == 0 and out:
+            try:
+                data = _json.loads(out.splitlines()[-1])
+                if isinstance(data, dict):
+                    runtime["rapl_cache"] = data.get("rapl") or {}
+                    runtime["rapl_cache_ts"] = now
+            except ValueError:
+                pass
+        return runtime["rapl_cache"]
 
     def _normalize_cpu_pair(min_mhz: int, max_mhz: int) -> tuple[int, int]:
         clks = _read_cpu_clocks()
@@ -2095,10 +2150,13 @@ def _gbp_install_daemon_hooks() -> None:
             "gpu_force_render": _check_crocus(),
             "wine_force_opengl": False,
             "gpu_freq_boost": gpu_boost,
-            "gpu_target_mhz": 650 if gpu_boost else 0,
+            "gpu_target_mhz": 450 if gpu_boost else 0,
             "cpu_freq_enabled": False,
             "cpu_min_mhz": 0,
             "cpu_max_mhz": 0,
+            "apply_cpu_on_idle": False,
+            "oc_sustained_boost": False,
+            "power_balance_profile": "custom",
             "force_perf_enabled": True,
             "boost_game_threads": True,
             "pause_ananicy_on_game": True,
@@ -2208,22 +2266,6 @@ def _gbp_install_daemon_hooks() -> None:
                 pass
         return best
 
-    def _read_gpu_clocks() -> dict:
-        out = {"min": None, "cur": None, "max": None}
-        for base in sorted(_P("/sys/class/drm").glob("card[0-9]*")):
-            if "-" in base.name:
-                continue
-            for pfx, sub in (("rps_", base / "gt/gt0"), ("gt_", base)):
-                fmin = sub / f"{pfx}min_freq_mhz"
-                if fmin.is_file():
-                    for k, fn in (("min", "min"), ("cur", "cur"), ("max", "max")):
-                        try:
-                            out[k] = int((sub / f"{pfx}{fn}_freq_mhz").read_text(encoding="utf-8").strip())
-                        except (OSError, ValueError):
-                            pass
-                    return out
-        return out
-
     def _legacy_pids() -> list[int]:
         me = _os.getpid()
         found: list[int] = []
@@ -2298,6 +2340,8 @@ def _gbp_install_daemon_hooks() -> None:
     def _effective_cpu_mhz(cfg: dict) -> tuple[int, int]:
         if not cfg.get("cpu_freq_enabled", False):
             return 0, 0
+        if runtime["thermal_state"] == "capped_dynamic":
+            return 0, 0
         return _normalize_cpu_pair(int(cfg.get("cpu_min_mhz", 0) or 0), int(cfg.get("cpu_max_mhz", 0) or 0))
 
     def _apply_cpu_cap_direct(min_mhz: int, max_mhz: int) -> None:
@@ -2323,11 +2367,12 @@ def _gbp_install_daemon_hooks() -> None:
             db = "1" if cfg.get("demote_bg_apps", True) else "0"
             sw = "1" if cfg.get("force_perf_enabled", True) else "0"
             cg = "1" if cfg.get("force_perf_enabled", True) else "0"
+            oc = "1" if (cfg.get("oc_sustained_boost", False) and runtime["thermal_state"] == "normal") else "0"
 
             rc, out, err = _run(
                 [
                     "sudo", "-n", helper_bin, "force-perf", "on",
-                    str(gmhz), pa, bt, db, sw, cg, str(cmin), str(cmax),
+                    str(gmhz), pa, bt, db, sw, cg, str(cmin), str(cmax), oc,
                 ],
                 timeout=8,
             )
@@ -2355,17 +2400,20 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["in_game"] = True
             if is_transition and not was:
                 ct = f"{cmin or 'auto'}-{cmax or 'max'}" if cfg.get("cpu_freq_enabled") else "auto"
-                msg = f"CPU: {ct} MHz • GPU floor: {gmhz if gmhz > 0 else 'Dinamis'} MHz."
-                _notify("Game Booster Pro Aktif", msg)
+                oc_txt = " • MaxBoost ON" if oc == "1" else ""
+                _notify("Game Booster Pro Aktif", f"CPU: {ct} MHz • GPU floor: {gmhz if gmhz > 0 else 'Dinamis'} MHz{oc_txt}.")
 
     def _exit_game(self_obj, is_transition: bool = False) -> None:
         with state_lock:
             was = runtime["in_game"]
+            cfg = _load_cfg()
             rc, _, err = _run(["sudo", "-n", helper_bin, "force-perf", "off"], timeout=8)
             if rc != 0:
                 _run(["sudo", "-n", helper_bin, "gpu-boost", "off"], timeout=5)
                 if "password" in err.lower():
                     runtime["sudo_pro_ok"] = False
+            if not cfg.get("apply_cpu_on_idle", False):
+                _apply_cpu_cap_direct(0, 0)
             _restore_user_services()
             runtime["in_game"] = False
             runtime["thermal_state"] = "normal"
@@ -2374,45 +2422,49 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["boosted_games"] = []
             runtime["demoted_bg"] = 0
             runtime["gpu_floor_mhz"] = None
+            runtime["rapl_cache_ts"] = 0.0
             if is_transition and was:
-                _notify("Game Booster Normal", "Pengaturan CPU, GPU, ananicy & service dikembalikan.")
+                _notify("Game Booster Normal", "CPU, GPU, RAPL, EPB, ananicy & service dikembalikan.")
 
     def _thermal_tick(cfg: dict) -> None:
-        if not cfg.get("thermal_guard_enabled", True) or not cfg.get("gpu_freq_boost", False):
+        if not cfg.get("thermal_guard_enabled", True):
             runtime["hot_ticks"] = 0
             runtime["cool_ticks"] = 0
-            return
-        target = int(cfg.get("gpu_target_mhz", 0) or 0)
-        if target <= 0:
             return
         temp = _read_cpu_temp()
         if temp is None:
             return
         lim = float(cfg.get("thermal_limit_c", 82))
+        target = int(cfg.get("gpu_target_mhz", 0) or 0) if cfg.get("gpu_freq_boost", False) else 0
+
         if temp >= lim + 4.0 and runtime["thermal_state"] != "capped_dynamic":
             runtime["hot_ticks"] += 1
             runtime["cool_ticks"] = 0
             if runtime["hot_ticks"] >= 2:
+                _run(["sudo", "-n", helper_bin, "rapl-cap", "off"], timeout=4)
                 _run(["sudo", "-n", helper_bin, "gpu-temp-cap", "0"], timeout=4)
+                _run(["sudo", "-n", helper_bin, "cpu-freq-cap", "0", "0"], timeout=4)
                 runtime["thermal_state"] = "capped_dynamic"
                 runtime["hot_ticks"] = 0
-                _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — clock GPU dilepas ke dinamis.")
-        elif temp >= lim and target > 450 and runtime["thermal_state"] == "normal":
+                _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — CPU/GPU/RAPL dilepas ke dinamis.")
+        elif temp >= lim and runtime["thermal_state"] == "normal":
             runtime["hot_ticks"] += 1
             runtime["cool_ticks"] = 0
             if runtime["hot_ticks"] >= 2:
-                _run(["sudo", "-n", helper_bin, "gpu-temp-cap", "450"], timeout=4)
+                _run(["sudo", "-n", helper_bin, "rapl-cap", "off"], timeout=4)
+                if target > 450:
+                    _run(["sudo", "-n", helper_bin, "gpu-temp-cap", "450"], timeout=4)
                 runtime["thermal_state"] = "capped_450"
                 runtime["hot_ticks"] = 0
-                _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — clock GPU diturunkan ke 450 MHz.")
+                _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — RAPL dikembalikan & GPU diturunkan.")
         elif temp <= lim - 9.0 and runtime["thermal_state"] != "normal":
             runtime["cool_ticks"] += 1
             runtime["hot_ticks"] = 0
             if runtime["cool_ticks"] >= 3:
-                _run(["sudo", "-n", helper_bin, "gpu-temp-cap", str(target)], timeout=4)
                 runtime["thermal_state"] = "normal"
                 runtime["cool_ticks"] = 0
-                _notify("Thermal Guard Pulih", f"Suhu {temp:.0f}°C — clock GPU kembali ke {target} MHz.")
+                _enter_game(None, is_transition=False)
+                _notify("Thermal Guard Pulih", f"Suhu {temp:.0f}°C — profil gaming dipulihkan.")
         else:
             runtime["hot_ticks"] = 0
             runtime["cool_ticks"] = 0
@@ -2428,6 +2480,7 @@ def _gbp_install_daemon_hooks() -> None:
             "live": {
                 "cpu": _read_cpu_clocks(),
                 "gpu": _read_gpu_clocks(),
+                "rapl": _read_oc_caps_cached(),
                 "cpu_gov": _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
                 "swappiness": _read_first_line("/proc/sys/vm/swappiness"),
                 "cpu_temp": _read_cpu_temp(),
@@ -2469,11 +2522,94 @@ def _gbp_install_daemon_hooks() -> None:
     orig_serve = GameBoosterDaemon.serve
     orig_rollback = getattr(GameBoosterDaemon, "_rollback_locked", None)
 
+    def _sync_cpu_if_needed(self_obj, cfg: dict) -> None:
+        in_game = getattr(self_obj, "mode", "idle") == "game" or runtime["in_game"]
+        if in_game or cfg.get("apply_cpu_on_idle", False):
+            mn, mx = _effective_cpu_mhz(cfg)
+            _apply_cpu_cap_direct(mn, mx)
+        else:
+            _apply_cpu_cap_direct(0, 0)
+
     def _wrapped_handle(self_obj, req):
         if isinstance(req, dict):
             cmd = req.get("cmd")
             if cmd == "pro_status":
                 return _build_status()
+            if cmd == "pro_set_profile":
+                prof = str(req.get("profile", "custom"))
+                cfg = _load_cfg()
+                cpu_c = _read_cpu_clocks()
+                gpu_c = _read_gpu_clocks()
+                hmin = int(cpu_c["hw_min"])
+                hmax = int(cpu_c["hw_max"])
+                rp0 = int(gpu_c.get("rp0") or 650)
+
+                if prof == "idle":
+                    cfg.update({
+                        "power_balance_profile": "idle",
+                        "cpu_freq_enabled": False,
+                        "cpu_min_mhz": 0,
+                        "cpu_max_mhz": 0,
+                        "apply_cpu_on_idle": False,
+                        "gpu_freq_boost": False,
+                        "gpu_target_mhz": 0,
+                        "oc_sustained_boost": False,
+                    })
+                    _save_cfg(cfg, self_obj)
+                    _th.Thread(target=_exit_game, args=(self_obj, False), daemon=True).start()
+                    return _build_status()
+
+                if prof == "balanced":
+                    cfg.update({
+                        "power_balance_profile": "balanced",
+                        "cpu_freq_enabled": True,
+                        "cpu_min_mhz": max(hmin, min(1100, hmax)),
+                        "cpu_max_mhz": max(hmin, min(1800, hmax)),
+                        "gpu_freq_boost": True,
+                        "gpu_target_mhz": min(450, rp0),
+                        "oc_sustained_boost": True,
+                    })
+                elif prof == "cpu_focus":
+                    cfg.update({
+                        "power_balance_profile": "cpu_focus",
+                        "cpu_freq_enabled": True,
+                        "cpu_min_mhz": max(hmin, min(1600, hmax)),
+                        "cpu_max_mhz": hmax,
+                        "gpu_freq_boost": True,
+                        "gpu_target_mhz": min(400, rp0),
+                        "oc_sustained_boost": True,
+                    })
+                elif prof == "gpu_focus":
+                    cfg.update({
+                        "power_balance_profile": "gpu_focus",
+                        "cpu_freq_enabled": True,
+                        "cpu_min_mhz": hmin,
+                        "cpu_max_mhz": max(hmin, min(1400, hmax)),
+                        "gpu_freq_boost": True,
+                        "gpu_target_mhz": rp0,
+                        "oc_sustained_boost": True,
+                    })
+                elif prof == "max_spec":
+                    cfg.update({
+                        "power_balance_profile": "max_spec",
+                        "cpu_freq_enabled": True,
+                        "cpu_min_mhz": hmax,
+                        "cpu_max_mhz": hmax,
+                        "gpu_freq_boost": True,
+                        "gpu_target_mhz": rp0,
+                        "oc_sustained_boost": True,
+                    })
+                else:
+                    return {"ok": False, "error": f"Unknown profile: {prof}"}
+
+                _save_cfg(cfg, self_obj)
+                if getattr(self_obj, "mode", "idle") == "game" or runtime["in_game"]:
+                    runtime["thermal_state"] = "normal"
+                    _th.Thread(target=_enter_game, args=(self_obj, False), daemon=True).start()
+                else:
+                    _th.Thread(target=_sync_cpu_if_needed, args=(self_obj, cfg), daemon=True).start()
+                return _build_status()
+
             if cmd == "pro_set_cpu_freq":
                 cfg = _load_cfg()
                 try:
@@ -2485,10 +2621,11 @@ def _gbp_install_daemon_hooks() -> None:
                 cfg["cpu_min_mhz"] = mn
                 cfg["cpu_max_mhz"] = mx
                 cfg["cpu_freq_enabled"] = (mn > 0 or mx > 0)
+                cfg["power_balance_profile"] = "custom"
                 _save_cfg(cfg, self_obj)
-                if bool(req.get("apply_now", True)) or getattr(self_obj, "mode", "idle") == "game" or runtime["in_game"]:
-                    _apply_cpu_cap_direct(mn, mx)
+                _sync_cpu_if_needed(self_obj, cfg)
                 return _build_status()
+
             if cmd == "pro_set":
                 key = str(req.get("key", ""))
                 val = req.get("value")
@@ -2496,11 +2633,13 @@ def _gbp_install_daemon_hooks() -> None:
                 if key not in cfg:
                     return {"ok": False, "error": f"Unknown key: {key}"}
                 if key == "gpu_target_mhz":
+                    rp0 = int(_read_gpu_clocks().get("rp0") or 650)
                     iv = int(val) if str(val).isdigit() else 0
-                    if iv not in valid_mhz:
-                        return {"ok": False, "error": "Invalid MHz"}
+                    if iv < 0 or iv > max(650, rp0):
+                        return {"ok": False, "error": f"MHz di luar batas hardware (0-{rp0})"}
                     cfg["gpu_target_mhz"] = iv
                     cfg["gpu_freq_boost"] = iv > 0
+                    cfg["power_balance_profile"] = "custom"
                 elif key in ("cpu_min_mhz", "cpu_max_mhz"):
                     try:
                         iv = max(0, int(val))
@@ -2509,13 +2648,17 @@ def _gbp_install_daemon_hooks() -> None:
                     cfg[key] = iv
                     mn, mx = _normalize_cpu_pair(int(cfg.get("cpu_min_mhz", 0)), int(cfg.get("cpu_max_mhz", 0)))
                     cfg["cpu_min_mhz"], cfg["cpu_max_mhz"] = mn, mx
+                    cfg["power_balance_profile"] = "custom"
                 elif key == "thermal_limit_c":
                     cfg["thermal_limit_c"] = max(70, min(92, int(val)))
+                elif key == "power_balance_profile":
+                    cfg[key] = str(val)
                 else:
                     cfg[key] = bool(val)
                     if key == "gpu_freq_boost":
+                        rp0 = int(_read_gpu_clocks().get("rp0") or 650)
                         if cfg[key] and int(cfg.get("gpu_target_mhz", 0)) == 0:
-                            cfg["gpu_target_mhz"] = 450
+                            cfg["gpu_target_mhz"] = min(450, rp0)
                         elif not cfg[key]:
                             cfg["gpu_target_mhz"] = 0
                 _save_cfg(cfg, self_obj)
@@ -2524,12 +2667,13 @@ def _gbp_install_daemon_hooks() -> None:
                     _set_flatpak_crocus(bool(cfg["gpu_force_render"]))
                 elif key == "wine_force_opengl":
                     _set_wine_opengl(bool(cfg["wine_force_opengl"]))
-                elif key == "cpu_freq_enabled" and not cfg["cpu_freq_enabled"] and not runtime["in_game"]:
-                    _th.Thread(target=_apply_cpu_cap_direct, args=(0, 0), daemon=True).start()
+                elif key in ("cpu_freq_enabled", "apply_cpu_on_idle"):
+                    _th.Thread(target=_sync_cpu_if_needed, args=(self_obj, cfg), daemon=True).start()
                 elif getattr(self_obj, "mode", "idle") == "game" or runtime["in_game"]:
                     runtime["thermal_state"] = "normal"
                     _th.Thread(target=_enter_game, args=(self_obj, False), daemon=True).start()
                 return _build_status()
+
             if cmd == "pro_apply_now":
                 _enter_game(self_obj, is_transition=False)
                 return _build_status()

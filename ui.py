@@ -255,17 +255,19 @@ def _gb_pro_attach_ui(group) -> None:
         "close_hooked": False,
         "cpu_hw_min": 800,
         "cpu_hw_max": 2400,
+        "gpu_steps": [0, 400, 450, 500, 650],
         "cpu_spins_init": False,
         "last_cpu_cfg": None,
     }
     switches: dict[str, Gtk.Switch] = {}
-    mhz_values = [0, 400, 450, 500, 650]
-    mhz_labels = [
-        "Dinamis (100-650 MHz)",
-        "400 MHz (Dingin)",
-        "450 MHz (Seimbang)",
-        "500 MHz (Agresif)",
-        "650 MHz (Mentok RP0)",
+    profile_keys = ["custom", "idle", "balanced", "cpu_focus", "gpu_focus", "max_spec"]
+    profile_labels = [
+        "Kustom (Manual)",
+        "Idle / Default Aman",
+        "Seimbang TDP (CPU 1100-1800 • GPU 450)",
+        "Fokus CPU (1600-Max • GPU 400)",
+        "Fokus GPU (CPU 800-1400 • GPU Max)",
+        "Max Pabrik + Boost (CPU Max • GPU RP0)",
     ]
     cpu_presets = [
         ("Dinamis / Default Hardware", 0, 0),
@@ -277,6 +279,14 @@ def _gb_pro_attach_ui(group) -> None:
         ("Maksimal Penuh (Kunci Max)", -1, -1),
         ("Kustom (Angka Sendiri)", None, None),
     ]
+
+    def _build_gpu_steps(rpn: int, rp0: int) -> list[int]:
+        rpn = max(50, int(rpn or 100))
+        rp0 = max(rpn, int(rp0 or 650))
+        steps = [x for x in (0, 350, 400, 450, 500, 550, 600, 650) if x == 0 or (rpn <= x <= rp0)]
+        if rp0 not in steps:
+            steps.append(rp0)
+        return sorted(set(steps))
 
     def _set_gui_nice(low: bool) -> None:
         try:
@@ -291,13 +301,36 @@ def _gb_pro_attach_ui(group) -> None:
                 GLib.idle_add(cb, res)
         _th.Thread(target=_w, daemon=True).start()
 
-    # 1. Header status live + tombol Boost Sekarang
-    status_row = _safe_row("Pro Engine & Fokus CPU/GPU", "Memuat status daemon...")
+    # 1. Header status live + tombol Boost & Lepas
+    status_row = _safe_row("Pro Engine & Status Hardware Asli", "Memuat status daemon...")
+    hdr_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    hdr_btns.set_valign(Gtk.Align.CENTER)
     btn_boost = Gtk.Button(label="Boost Sekarang")
-    btn_boost.set_valign(Gtk.Align.CENTER)
     btn_boost.add_css_class("suggested-action")
-    status_row.add_suffix(btn_boost)
+    btn_revert = Gtk.Button(label="Normal / Lepas")
+    hdr_btns.append(btn_boost)
+    hdr_btns.append(btn_revert)
+    status_row.add_suffix(hdr_btns)
     group.add(status_row)
+
+    # 2. Profil Anti-Drop / Distribusi Daya TDP
+    prof_row = _safe_row(
+        "Profil Daya CPU vs GPU (Anti-Drop)",
+        "Cegah rebutan daya pada CPU TDP kecil; batas pabrik silikon tetap aman.",
+    )
+    prof_dd = Gtk.DropDown.new_from_strings(profile_labels)
+    prof_dd.set_valign(Gtk.Align.CENTER)
+    prof_row.add_suffix(prof_dd)
+    group.add(prof_row)
+
+    def _on_prof(w, _pspec) -> None:
+        if state["busy"]:
+            return
+        idx = w.get_selected()
+        if 1 <= idx < len(profile_keys):
+            _async_rpc({"cmd": "pro_set_profile", "profile": profile_keys[idx]}, _apply_status)
+
+    prof_dd.connect("notify::selected", _on_prof)
 
     def _make_toggle(target, key: str, title: str, subtitle: str) -> Gtk.Switch:
         row = _safe_row(title, subtitle)
@@ -327,7 +360,13 @@ def _gb_pro_attach_ui(group) -> None:
         sw.connect("notify::active", _on_toggled)
         return sw
 
-    # 2. Kontrol GPU utama
+    # 3. Kontrol Sustained Boost / RAPL Spec & GPU
+    _make_toggle(
+        group,
+        "oc_sustained_boost",
+        "Max Sustained Boost (EPB=0, GPU Max/Boost=RP0 & RAPL Spec)",
+        "Aktifkan bias performa penuh & naikkan PL1 hanya sampai batas resmi vendor (bila dibuka BIOS).",
+    )
     _make_toggle(
         group,
         "gpu_force_render",
@@ -341,8 +380,10 @@ def _gb_pro_attach_ui(group) -> None:
         "Set PROTON_USE_WINED3D=1 untuk game Steam/Windows bila DXVK bermasalah di HD 500.",
     )
 
-    mhz_row = _safe_row("Target Kunci Clock GPU (i915)", "Dipakai saat Mode Game aktif (otomatis kembali saat keluar).")
-    mhz_dd = Gtk.DropDown.new_from_strings(mhz_labels)
+    mhz_row = _safe_row("Target Kunci Clock GPU (Dinamis → RP0)", "Dipakai saat Mode Game aktif (otomatis kembali saat keluar).")
+    mhz_dd = Gtk.DropDown.new_from_strings([
+        "Dinamis (100-650 MHz)", "400 MHz (Dingin)", "450 MHz (Seimbang)", "500 MHz (Agresif)", "650 MHz (Maks RP0)",
+    ])
     mhz_dd.set_valign(Gtk.Align.CENTER)
     mhz_row.add_suffix(mhz_dd)
     group.add(mhz_row)
@@ -351,20 +392,27 @@ def _gb_pro_attach_ui(group) -> None:
         if state["busy"]:
             return
         idx = w.get_selected()
-        if 0 <= idx < len(mhz_values):
-            _async_rpc({"cmd": "pro_set", "key": "gpu_target_mhz", "value": mhz_values[idx]}, _apply_status)
+        steps = state["gpu_steps"]
+        if 0 <= idx < len(steps):
+            _async_rpc({"cmd": "pro_set", "key": "gpu_target_mhz", "value": steps[idx]}, _apply_status)
 
     mhz_dd.connect("notify::selected", _on_mhz)
 
-    # 3. Kontrol CPU MHz (Preset Rendah -> Maksimal + Angka Kustom)
+    # 4. Kontrol CPU MHz (Hanya saat Mode Game secara default)
     _make_toggle(
         group,
         "cpu_freq_enabled",
         "Atur Manual Batas CPU MHz (Mode Game)",
-        "Terapkan batas scaling_min_freq & scaling_max_freq di kernel (rollback otomatis saat keluar).",
+        "Terapkan batas scaling_min_freq & scaling_max_freq hanya saat bermain (rollback saat selesai).",
+    )
+    _make_toggle(
+        group,
+        "apply_cpu_on_idle",
+        "Kunci CPU MHz Juga Saat Idle (Tidak Disarankan)",
+        "Biarkan MATI agar clock CPU otomatis turun saat game ditutup dan suhu tetap dingin.",
     )
 
-    cpu_preset_row = _safe_row("Preset Cepat CPU MHz", "Pilih dari hemat/dingin hingga kunci maksimal penuh.")
+    cpu_preset_row = _safe_row("Preset Cepat CPU MHz", "Pilih dari hemat/dingin hingga kunci maksimal hardware.")
     cpu_preset_dd = Gtk.DropDown.new_from_strings([p[0] for p in cpu_presets])
     cpu_preset_dd.set_valign(Gtk.Align.CENTER)
     cpu_preset_row.add_suffix(cpu_preset_dd)
@@ -384,7 +432,7 @@ def _gb_pro_attach_ui(group) -> None:
         sp.set_valign(Gtk.Align.CENTER)
 
     lbl_sep = Gtk.Label(label="-")
-    btn_cpu_apply = Gtk.Button(label="Terapkan")
+    btn_cpu_apply = Gtk.Button(label="Simpan & Pakai")
     btn_cpu_apply.set_valign(Gtk.Align.CENTER)
     btn_cpu_apply.add_css_class("suggested-action")
     btn_cpu_reset = Gtk.Button(label="Reset")
@@ -423,7 +471,7 @@ def _gb_pro_attach_ui(group) -> None:
         if pm is None or px is None:
             return
         if pm == 0 and px == 0:
-            _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": 0, "max_mhz": 0, "apply_now": True}, _apply_status)
+            _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": 0, "max_mhz": 0}, _apply_status)
             return
         hmin = state["cpu_hw_min"]
         hmax = state["cpu_hw_max"]
@@ -436,7 +484,7 @@ def _gb_pro_attach_ui(group) -> None:
                 t_min = t_max
         spin_min.set_value(float(t_min))
         spin_max.set_value(float(t_max))
-        _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": t_min, "max_mhz": t_max, "apply_now": True}, _apply_status)
+        _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": t_min, "max_mhz": t_max}, _apply_status)
 
     def _on_cpu_apply(_btn) -> None:
         v_min = spin_min.get_value_as_int()
@@ -449,16 +497,16 @@ def _gb_pro_attach_ui(group) -> None:
             v_min = v_max
             spin_min.set_value(float(v_min))
         spin_max.set_value(float(v_max))
-        _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": v_min, "max_mhz": v_max, "apply_now": True}, _apply_status)
+        _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": v_min, "max_mhz": v_max}, _apply_status)
 
     def _on_cpu_reset(_btn) -> None:
-        _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": 0, "max_mhz": 0, "apply_now": True}, _apply_status)
+        _async_rpc({"cmd": "pro_set_cpu_freq", "min_mhz": 0, "max_mhz": 0}, _apply_status)
 
     cpu_preset_dd.connect("notify::selected", _on_cpu_preset)
     btn_cpu_apply.connect("clicked", _on_cpu_apply)
     btn_cpu_reset.connect("clicked", _on_cpu_reset)
 
-    # 4. Prioritas game utama
+    # 5. Prioritas game utama
     _make_toggle(
         group,
         "force_perf_enabled",
@@ -484,10 +532,10 @@ def _gb_pro_attach_ui(group) -> None:
         "Turunkan Firefox, VSCodium, & indexer ke nice +15 / I/O idle tanpa menyentuh audio/niri.",
     )
 
-    # 5. Pengaturan lanjutan (Thermal, Service & Background Daemon)
+    # 6. Pengaturan lanjutan
     exp = Adw.ExpanderRow(
         title="Fitur Lanjutan: Thermal, Service &amp; Latar Belakang",
-        subtitle="Kontrol suhu otomatis, jeda service, mode tutup ke background & konflik daemon lama.",
+        subtitle="Kontrol suhu otomatis, jeda service, mode tutup ke background &amp; konflik daemon lama.",
     )
     group.add(exp)
 
@@ -495,7 +543,7 @@ def _gb_pro_attach_ui(group) -> None:
         exp,
         "thermal_guard_enabled",
         "Thermal Guard Otomatis (82°C)",
-        "Turunkan clock GPU sementara ke 450/100 MHz saat CPU ≥82°C; pulih di ≤73°C.",
+        "Lepas RAPL & turunkan GPU saat CPU ≥82°C; lepas batas CPU di ≥86°C; pulih ≤73°C.",
     )
     _make_toggle(
         exp,
@@ -547,8 +595,14 @@ def _gb_pro_attach_ui(group) -> None:
         cfg = res.get("cfg") or {}
         live = res.get("live") or {}
         cpu = live.get("cpu") or {}
+        gpu = live.get("gpu") or {}
+        rapl = live.get("rapl") or {}
+
         hw_min = int(cpu.get("hw_min") or 800)
         hw_max = int(cpu.get("hw_max") or 2400)
+        rpn = int(gpu.get("rpn") or 100)
+        rp0 = int(gpu.get("rp0") or 650)
+
         if hw_min != state["cpu_hw_min"] or hw_max != state["cpu_hw_max"]:
             state["cpu_hw_min"] = hw_min
             state["cpu_hw_max"] = hw_max
@@ -561,6 +615,7 @@ def _gb_pro_attach_ui(group) -> None:
         c_mn = int(cfg.get("cpu_min_mhz", 0) or 0)
         c_mx = int(cfg.get("cpu_max_mhz", 0) or 0)
         cur_cpu_cfg = (c_en, c_mn, c_mx)
+        steps = _build_gpu_steps(rpn, rp0)
 
         state["busy"] = True
         try:
@@ -571,8 +626,29 @@ def _gb_pro_attach_ui(group) -> None:
                     sw.set_active(bool(cfg[k]))
             state["keep_on_close"] = bool(cfg.get("keep_running_on_close", True))
             _set_gui_nice(bool(cfg.get("lower_gui_priority", True)))
+
+            if steps != state["gpu_steps"]:
+                state["gpu_steps"] = steps
+                glabels = []
+                for m in steps:
+                    if m == 0:
+                        glabels.append(f"Dinamis ({rpn}-{rp0} MHz)")
+                    elif m == rp0:
+                        glabels.append(f"{m} MHz (Maks RP0)")
+                    elif m <= 400:
+                        glabels.append(f"{m} MHz (Dingin)")
+                    elif m <= 450:
+                        glabels.append(f"{m} MHz (Seimbang)")
+                    else:
+                        glabels.append(f"{m} MHz (Agresif)")
+                mhz_dd.set_model(Gtk.StringList.new(glabels))
+
             tmhz = int(cfg.get("gpu_target_mhz", 0) or 0) if cfg.get("gpu_freq_boost", False) else 0
-            mhz_dd.set_selected(mhz_values.index(tmhz) if tmhz in mhz_values else 0)
+            mhz_dd.set_selected(state["gpu_steps"].index(tmhz) if tmhz in state["gpu_steps"] else 0)
+
+            pk = str(cfg.get("power_balance_profile", "custom"))
+            prof_dd.set_selected(profile_keys.index(pk) if pk in profile_keys else 0)
+
             cpu_preset_dd.set_selected(_find_preset_index(c_en, c_mn, c_mx))
             if (not state["cpu_spins_init"] or cur_cpu_cfg != state["last_cpu_cfg"]) and (
                 not spin_min.has_focus() and not spin_max.has_focus()
@@ -585,22 +661,27 @@ def _gb_pro_attach_ui(group) -> None:
             state["busy"] = False
 
         ctxt = f"{cpu.get('min') or '-'}/{cpu.get('cur') or '-'}/{cpu.get('max') or '-'} MHz"
-        gpu = live.get("gpu") or {}
-        gtxt = f"{gpu.get('min') or '-'}/{gpu.get('cur') or '-'}/{gpu.get('max') or '-'} MHz"
+        gtxt = f"min/cur/act/RP0: {gpu.get('min') or '-'}/{gpu.get('cur') or '-'}/{gpu.get('act') or '-'}/{rp0} MHz"
         temp = live.get("cpu_temp")
         ttxt = f"{temp:.0f}°C" if isinstance(temp, (int, float)) else "-"
-        crocus = "ON" if live.get("flatpak_crocus") else "OFF"
-        an_txt = "aktif" if live.get("ananicy_active") else "jeda"
-        warn = " • PERLU IZIN SUDOERS" if not live.get("sudo_pro_ok", True) else ""
+        pl1 = rapl.get("pl1_uw")
+        if pl1:
+            rapl_txt = f"PL1 {pl1 / 1_000_000:.1f}W ({'headroom' if rapl.get('headroom') else 'locked'})"
+        else:
+            rapl_txt = "RAPL n/a"
+        mode_lbl = "GAME" if live.get("in_game") else "IDLE"
+        epb_txt = f"EPB:{cpu.get('epb')}" if cpu.get("epb") is not None else "EPB:-"
+        warn = " • PERLU SUDOERS" if not live.get("sudo_pro_ok", True) else ""
         ts = live.get("thermal_state", "normal")
         ts_txt = f" • TG:{ts}" if ts != "normal" else ""
         status_row.set_subtitle(
-            f"CPU {ctxt} • GPU {gtxt} • Gov: {live.get('cpu_gov','-')} • Swap: {live.get('swappiness','-')} • "
-            f"Suhu: {ttxt} • Crocus: {crocus} • ananicy: {an_txt}{ts_txt}{warn}"
+            f"[{mode_lbl}] CPU {ctxt} ({epb_txt}) • GPU {gtxt} • {rapl_txt} • "
+            f"Suhu {ttxt} • Swap {live.get('swappiness','-')}{ts_txt}{warn}"
         )
-        target_txt = f"{c_mn if c_mn > 0 else hw_min}-{c_mx if c_mx > 0 else hw_max} MHz" if c_en else "dinamis bawaan"
+        apply_note = " (aktif saat game)" if not cfg.get("apply_cpu_on_idle") else " (aktif juga idle)"
+        target_txt = f"{c_mn if c_mn > 0 else hw_min}-{c_mx if c_mx > 0 else hw_max} MHz{apply_note}" if c_en else "dinamis bawaan"
         cpu_custom_row.set_subtitle(
-            f"Hardware: {hw_min}-{hw_max} MHz ({cpu.get('driver','-')}) • Target: {target_txt}"
+            f"Hardware terkunci max {hw_max} MHz ({cpu.get('driver','-')}) • Target: {target_txt}"
         )
         lpids = live.get("legacy_pids") or []
         if lpids:
@@ -615,6 +696,7 @@ def _gb_pro_attach_ui(group) -> None:
         _async_rpc({"cmd": "pro_status"}, _apply_status)
 
     btn_boost.connect("clicked", lambda _b: _async_rpc({"cmd": "pro_apply_now"}, _apply_status))
+    btn_revert.connect("clicked", lambda _b: _async_rpc({"cmd": "pro_revert_now"}, _apply_status))
     btn_legacy.connect("clicked", lambda _b: _async_rpc({"cmd": "pro_kill_legacy"}, lambda _r: _refresh()))
 
     def _on_close_req(_win) -> bool:
@@ -684,7 +766,7 @@ def _gb_pro_attach_ui(group) -> None:
             dlg = Adw.AboutDialog()
             dlg.set_application_name("Game Booster Pro")
             dlg.set_developer_name("Yuda Dev Software")
-            dlg.set_version("1.0.0")
+            dlg.set_version("1.1.0")
             dlg.set_developers(["Yuda (Yuda Dev Software)"])
             dlg.set_copyright("© 2026 Yuda Dev Software")
             dlg.set_license_type(Gtk.License.MIT_X11)
@@ -710,7 +792,7 @@ def _gb_pro_attach_ui(group) -> None:
         box.set_margin_start(14)
         box.set_margin_end(14)
         hdr = Gtk.Label(
-            label="Game Booster Pro v1.0.0 — Yuda Dev Software\n"
+            label="Game Booster Pro v1.1.0 — Yuda Dev Software\n"
                   "Pembuat: Yuda • © 2026 Yuda Dev Software • Lisensi: MIT"
         )
         hdr.set_xalign(0.0)
@@ -727,7 +809,7 @@ def _gb_pro_attach_ui(group) -> None:
 
     about_row = _safe_row(
         "Tentang Yuda Dev Software & Lisensi",
-        "Game Booster Pro v1.0.0 • Pembuat: Yuda • © 2026 Yuda Dev Software (MIT License)",
+        "Game Booster Pro v1.1.0 • Pembuat: Yuda • © 2026 Yuda Dev Software (MIT License)",
     )
     btn_about = Gtk.Button(label="Lihat Lisensi")
     btn_about.set_valign(Gtk.Align.CENTER)

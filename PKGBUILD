@@ -1,6 +1,6 @@
 pkgname=game-booster
-pkgver=1.0.0
-pkgrel=12
+pkgver=1.1.0
+pkgrel=1
 pkgdesc="Game Booster & Auto .exe Session Switcher ringan untuk CachyOS Linux (Niri Wayland)"
 arch=('any')
 license=('MIT')

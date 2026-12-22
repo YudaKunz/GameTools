@@ -1,11 +1,11 @@
 # Game Booster Pro
 
 <!-- AUTO_VERSION_START -->
-> **Versi Terbaru:** `v1.0.0` (2026-12-22) • [⬇️ Scroll ke Bawah untuk Unduh & Install](#unduh--install) • [📜 Semua Perubahan](CHANGELOG.md)
+> **Versi Terbaru:** `v1.1.0` (2026-12-22) • [⬇️ Scroll ke Bawah untuk Unduh & Install](#unduh--install) • [📜 Semua Perubahan](CHANGELOG.md)
 <!-- AUTO_VERSION_END -->
 
 
-![Version](https://img.shields.io/badge/version-1.0.0-2a64d9)
+![Version](https://img.shields.io/badge/version-1.1.0-2a64d9)
 ![Platform](https://img.shields.io/badge/platform-CachyOS%20Linux%20%7C%20Windows%2010%2F11-1a2130)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![License](https://img.shields.io/badge/license-MIT-2ea043)
@@ -291,31 +291,30 @@ SOFTWARE.
 
 > Cukup klik tombol versi terbaru di bawah ini sesuai sistem operasimu. Seluruh file rilis resmi diunggah oleh **Yuda Dev Software** di [GitHub Releases](https://github.com/YudaKunz/game-booster-pro/releases).
 
-### 1. Unduhan Cepat Versi Terbaru (`v1.0.0`)
+### 1. Unduhan Cepat Versi Terbaru (`v1.1.0`)
 
 | Platform | File Unduhan | Cara Pakai Singkat |
 | :--- | :--- | :--- |
-| **CachyOS / Arch Linux** | Paket `.pkg.tar.zst` di [Halaman Release v1.0.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.0.0) | Jalankan `sudo pacman -U ./game-booster-*.pkg.tar.zst` lalu aktifkan `systemctl --user enable --now game-booster.service` |
-| **Windows 10/11 (EXE Instan)** | `GameBooster-YudaDev-v1.0.0.exe` di [Halaman Release v1.0.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.0.0) *(auto-build GitHub Actions)* | Unduh lalu jalankan (disarankan *Run as administrator*) |
-| **Windows 10/11 (Portable Python)** | [`GameBooster-Pro-Windows-v1.0.0.zip`](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.0.0) | Ekstrak lalu jalankan `python game_booster_win.py` |
+| **CachyOS / Arch Linux** | Paket `.pkg.tar.zst` di [Halaman Release v1.1.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.1.0) | Jalankan `sudo pacman -U ./game-booster-*.pkg.tar.zst` lalu aktifkan `systemctl --user enable --now game-booster.service` |
+| **Windows 10/11 (EXE Instan)** | `GameBooster-YudaDev-v1.1.0.exe` di [Halaman Release v1.1.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.1.0) *(auto-build GitHub Actions)* | Unduh lalu jalankan (disarankan *Run as administrator*) |
+| **Windows 10/11 (Portable Python)** | [`GameBooster-Pro-Windows-v1.1.0.zip`](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.1.0) | Ekstrak lalu jalankan `python game_booster_win.py` |
 
 *(Jika file `.exe` Windows belum muncul tepat setelah rilis baru, tunggu ±1 menit karena GitHub Actions sedang meng-compile otomatis di cloud.)*
 
-### 2. Log Pembaruan Terbaru (`v1.0.0` (Rilis Awal))
+### 2. Log Pembaruan Terbaru (`v1.0.0` → `v1.1.0`)
 
 ### Ringkasan Pembaruan
-- Rilis publik awal Game Booster Pro (CachyOS Linux & Windows 10)
+- Tambah mode Max Sustained Boost (dynamic RP0/hw_max, EPB=0, RAPL spec guard), profil anti-drop TDP & fix kunci CPU idle
 
-### Rilis Awal Publik (`v1.0.0`)
-- **CachyOS Linux:** GUI GTK4/Libadwaita, daemon background, helper kernel (`cpufreq` & GPU `i915`), sensor realtime anti-gimmick, Thermal Guard, prioritas thread game, dan rollback otomatis.
-- **Windows 10/11:** Aplikasi native Python Win32 + `tkinter` (`powercfg`, `SetPriorityClass`, `UserGpuPreferences`, sensor realtime).
-- **Auto-Build Cloud:** GitHub Actions otomatis membuat file `.exe` Windows portabel.
-- **Hak Cipta & Lisensi:** © 2026 Yuda Dev Software (MIT License).
+### Perubahan dari `v1.0.0` → `v1.1.0`
+**File Baru:** `patch_overclock_mode.py`
+**Diperbarui:** `PKGBUILD`, `daemon.py`, `helper.py`, `ui.py`
 
 ### 3. Arsip Semua Versi Berurutan
 
 | Versi | Tanggal Rilis | Link Unduhan |
 | :--- | :--- | :--- |
+| `v1.1.0` | 2026-12-22 | [Unduh v1.1.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.1.0) |
 | `v1.0.0` | 2026-12-22 | [Unduh v1.0.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.0.0) |
 
 <!-- AUTO_DOWNLOAD_END -->

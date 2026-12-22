@@ -4,6 +4,17 @@ Oleh **Yuda Dev Software** (Pembuat: **Yuda**). Versi terbaru selalu berada di p
 
 <!-- AUTO_CHANGELOG_BODY -->
 
+## v1.1.0 — 2026-12-22 *(dibanding `v1.0.0`)*
+
+### Ringkasan Pembaruan
+- Tambah mode Max Sustained Boost (dynamic RP0/hw_max, EPB=0, RAPL spec guard), profil anti-drop TDP & fix kunci CPU idle
+
+### Perubahan dari `v1.0.0` → `v1.1.0`
+**File Baru:** `patch_overclock_mode.py`
+**Diperbarui:** `PKGBUILD`, `daemon.py`, `helper.py`, `ui.py`
+
+---
+
 ## v1.0.0 — 2026-12-22 *(rilis publik pertama)*
 
 ### Ringkasan Pembaruan
