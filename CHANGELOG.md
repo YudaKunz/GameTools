@@ -4,6 +4,17 @@ Oleh **Yuda Dev Software** (Pembuat: **Yuda**). Versi terbaru selalu berada di p
 
 <!-- AUTO_CHANGELOG_BODY -->
 
+## v1.2.0 — 2026-12-22 *(dibanding `v1.1.0`)*
+
+### Ringkasan Pembaruan
+- Auto-deteksi spesifikasi CPU/GPU multi-vendor (Linux & Windows) + perbaikan fallback & PROCFREQMAX
+
+### Perubahan dari `v1.1.0` → `v1.2.0`
+**File Baru:** `game-booster.install`, `patch_auto_hw_specs.py`
+**Diperbarui:** `PKGBUILD`, `daemon.py`, `helper.py`, `ui.py`, `windows/game_booster_win.py`
+
+---
+
 ## v1.1.0 — 2026-12-22 *(dibanding `v1.0.0`)*
 
 ### Ringkasan Pembaruan

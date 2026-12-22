@@ -1,0 +1,13 @@
+post_install() {
+    echo "==> Game Booster Pro (Yuda Dev Software) terpasang."
+    if [ -x /usr/lib/game-booster/helper.py ]; then
+        echo "==> Mendeteksi spesifikasi CPU & GPU sistem:"
+        /usr/lib/game-booster/helper.py oc-info 2>/dev/null || true
+    fi
+    echo "==> Jalankan sebagai user: systemctl --user enable --now game-booster.service"
+}
+
+post_upgrade() {
+    post_install
+    echo "==> Restart daemon user agar pembaruan aktif: systemctl --user restart game-booster.service"
+}

@@ -1962,6 +1962,8 @@ class GameBoosterDaemon:
 def _gbp_install_daemon_hooks() -> None:
     import json as _json
     import os as _os
+    import platform as _pf
+    import re as _re
     import shutil as _sh
     import signal as _sig
     import subprocess as _sp
@@ -1997,8 +1999,9 @@ def _gbp_install_daemon_hooks() -> None:
         "gpu_floor_mhz": None,
         "sudo_pro_ok": True,
         "last_error": "",
-        "rapl_cache": {},
-        "rapl_cache_ts": 0.0,
+        "oc_cache": {},
+        "oc_cache_ts": 0.0,
+        "calibrated": False,
     }
 
     def _run(cmd: list[str], timeout: int = 5) -> tuple[int, str, str]:
@@ -2060,16 +2063,44 @@ def _gbp_install_daemon_hooks() -> None:
         v = _read_int(path)
         return round(v / 1000) if v is not None else None
 
+    def _read_cpu_model_local() -> str:
+        txt = _read_first_line("/proc/cpuinfo")
+        if txt != "-":
+            try:
+                raw = _P("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
+                for ln in raw.splitlines():
+                    if ln.lower().startswith("model name") and ":" in ln:
+                        return " ".join(ln.split(":", 1)[1].split())
+            except OSError:
+                pass
+        return _pf.processor() or "CPU Tidak Diketahui"
+
     def _read_cpu_clocks() -> dict:
-        out = {"hw_min": 800, "hw_max": 2400, "min": None, "cur": None, "max": None, "driver": "-", "epb": None, "no_turbo": None, "boost": None}
+        out = {
+            "supported": False,
+            "model": _read_cpu_model_local(),
+            "hw_min": 0,
+            "hw_max": 0,
+            "min": None,
+            "cur": None,
+            "max": None,
+            "avail_mhz": [],
+            "driver": "-",
+            "epb": None,
+            "no_turbo": None,
+            "boost": None,
+        }
         d0 = _P("/sys/devices/system/cpu/cpu0/cpufreq")
         if d0.is_dir():
-            hm = _read_khz_mhz(d0 / "cpuinfo_min_freq")
-            hx = _read_khz_mhz(d0 / "cpuinfo_max_freq")
-            if hm:
+            raw_av = _read_first_line(str(d0 / "scaling_available_frequencies"))
+            av_khz = sorted({int(x) for x in raw_av.split() if x.isdigit()}) if raw_av != "-" else []
+            hm = _read_khz_mhz(d0 / "cpuinfo_min_freq") or (round(av_khz[0] / 1000) if av_khz else 0)
+            hx = _read_khz_mhz(d0 / "cpuinfo_max_freq") or (round(av_khz[-1] / 1000) if av_khz else 0)
+            if hm > 0 and hx >= hm:
+                out["supported"] = True
                 out["hw_min"] = hm
-            if hx:
                 out["hw_max"] = hx
+                out["avail_mhz"] = sorted({round(k / 1000) for k in av_khz})
             out["min"] = _read_khz_mhz(d0 / "scaling_min_freq")
             out["cur"] = _read_khz_mhz(d0 / "scaling_cur_freq")
             out["max"] = _read_khz_mhz(d0 / "scaling_max_freq")
@@ -2085,72 +2116,201 @@ def _gbp_install_daemon_hooks() -> None:
             out["boost"] = _read_first_line(str(bt))
         return out
 
+    def _detect_gpu_name_local(card_dir: _P | None, fallback: str) -> str:
+        if card_dir is not None and (card_dir / "device/uevent").is_file():
+            uev = _P(card_dir / "device/uevent").read_text(encoding="utf-8", errors="ignore")
+            slot = ""
+            for ln in uev.splitlines():
+                if ln.startswith("PCI_SLOT_NAME="):
+                    slot = ln.split("=", 1)[1].strip()
+                    break
+            if slot and _sh.which("lspci"):
+                rc, out, _ = _run(["lspci", "-s", slot], timeout=2)
+                if rc == 0 and ":" in out:
+                    desc = out.split(":", 2)[-1].strip()
+                    if desc:
+                        return desc
+        return fallback
+
     def _read_gpu_clocks() -> dict:
-        out = {"vendor": "unknown", "min": None, "cur": None, "act": None, "max": None, "boost": None, "rp0": 650, "rpn": 100}
+        out = {
+            "supported": False,
+            "vendor": "unsupported",
+            "model": "GPU Tidak Terdeteksi",
+            "min": None,
+            "cur": None,
+            "act": None,
+            "max": None,
+            "boost": None,
+            "rp0": 0,
+            "rpn": 0,
+            "steps_mhz": [0],
+        }
         for base in sorted(_P("/sys/class/drm").glob("card[0-9]*")):
             if "-" in base.name:
                 continue
             for pfx, sub in (("rps_", base / "gt/gt0"), ("gt_", base)):
                 if (sub / f"{pfx}min_freq_mhz").is_file():
-                    out["vendor"] = "intel_i915"
-                    for k, fn in (
-                        ("min", "min"),
-                        ("cur", "cur"),
-                        ("act", "act"),
-                        ("max", "max"),
-                        ("boost", "boost"),
-                        ("rp0", "RP0"),
-                        ("rpn", "RPn"),
-                    ):
-                        val = _read_int(sub / f"{pfx}{fn}_freq_mhz")
-                        if val is not None:
-                            out[k] = val
+                    rp0 = _read_int(sub / f"{pfx}RP0_freq_mhz") or _read_int(sub / f"{pfx}max_freq_mhz") or 0
+                    rpn = _read_int(sub / f"{pfx}RPn_freq_mhz") or _read_int(sub / f"{pfx}min_freq_mhz") or 0
+                    if rp0 > 0 and rpn > 0 and rp0 >= rpn:
+                        step = 50 if (rp0 - rpn) <= 1200 else 100
+                        steps = [0] + list(range(rpn, rp0 + 1, step))
+                        if rp0 not in steps:
+                            steps.append(rp0)
+                        out.update({
+                            "supported": True,
+                            "vendor": "intel_i915",
+                            "model": _detect_gpu_name_local(base, "Intel Integrated Graphics"),
+                            "rp0": rp0,
+                            "rpn": rpn,
+                            "steps_mhz": sorted(set(steps)),
+                        })
+                        for k, fn in (
+                            ("min", "min"), ("cur", "cur"), ("act", "act"),
+                            ("max", "max"), ("boost", "boost"),
+                        ):
+                            val = _read_int(sub / f"{pfx}{fn}_freq_mhz")
+                            if val is not None:
+                                out[k] = val
+                        return out
+
+        for card in sorted(_P("/sys/class/drm").glob("card[0-9]*")):
+            if "-" in card.name:
+                continue
+            sclk = card / "device/pp_dpm_sclk"
+            if sclk.is_file():
+                raw = sclk.read_text(encoding="utf-8", errors="ignore")
+                states = []
+                for ln in raw.splitlines():
+                    m = _re.match(r"^\s*(\d+)\s*:\s*(\d+)\s*mhz(\s*\*)?", ln, _re.I)
+                    if m:
+                        states.append((int(m.group(2)), bool(m.group(3))))
+                if states:
+                    mhz_list = sorted({m for m, _ in states})
+                    cur_m = next((m for m, act in states if act), mhz_list[0])
+                    rpn, rp0 = mhz_list[0], mhz_list[-1]
+                    out.update({
+                        "supported": True,
+                        "vendor": "amdgpu",
+                        "model": _detect_gpu_name_local(card, "AMD Radeon Graphics"),
+                        "min": rpn, "cur": cur_m, "act": cur_m, "max": rp0, "boost": rp0,
+                        "rp0": rp0, "rpn": rpn, "steps_mhz": [0] + mhz_list,
+                    })
                     return out
-        if any(_P("/sys/class/drm").glob("card*/device/pp_od_clk_voltage")):
-            out["vendor"] = "amdgpu_od"
-        elif _sh.which("nvidia-smi"):
-            out["vendor"] = "nvidia"
+
+        if _sh.which("nvidia-smi"):
+            rc, nout, _ = _run(
+                ["nvidia-smi", "--query-gpu=name,clocks.min.graphics,clocks.max.graphics,clocks.current.graphics", "--format=csv,noheader,nounits"],
+                timeout=3,
+            )
+            if rc == 0 and nout:
+                parts = [p.strip() for p in nout.splitlines()[0].split(",")]
+                if len(parts) >= 4 and parts[1].isdigit() and parts[2].isdigit():
+                    rpn, rp0 = int(parts[1]), int(parts[2])
+                    cur_m = int(parts[3]) if parts[3].isdigit() else rpn
+                    step = max(100, ((rp0 - rpn) // 6 // 50) * 50) if rp0 > rpn else 100
+                    steps = [0] + list(range(rpn, rp0 + 1, step))
+                    if rp0 not in steps:
+                        steps.append(rp0)
+                    out.update({
+                        "supported": True,
+                        "vendor": "nvidia",
+                        "model": parts[0] or "NVIDIA GPU",
+                        "min": rpn, "cur": cur_m, "act": cur_m, "max": rp0, "boost": rp0,
+                        "rp0": rp0, "rpn": rpn, "steps_mhz": sorted(set(steps)),
+                    })
+                    return out
+
+        for card in sorted(_P("/sys/class/drm").glob("card[0-9]*")):
+            if "-" not in card.name and (card / "device/uevent").is_file():
+                out["model"] = _detect_gpu_name_local(card, "GPU Standar")
+                break
         return out
 
-    def _read_oc_caps_cached() -> dict:
+    def _read_oc_caps_cached(force: bool = False) -> dict:
         now = _time.monotonic()
-        if now - runtime["rapl_cache_ts"] < 10.0 and runtime["rapl_cache"]:
-            return runtime["rapl_cache"]
+        if not force and now - runtime["oc_cache_ts"] < 10.0 and runtime["oc_cache"]:
+            return runtime["oc_cache"]
         rc, out, _ = _run(["sudo", "-n", helper_bin, "oc-info"], timeout=4)
         if rc == 0 and out:
             try:
                 data = _json.loads(out.splitlines()[-1])
-                if isinstance(data, dict):
-                    runtime["rapl_cache"] = data.get("rapl") or {}
-                    runtime["rapl_cache_ts"] = now
+                if isinstance(data, dict) and data.get("ok"):
+                    runtime["oc_cache"] = data
+                    runtime["oc_cache_ts"] = now
+                    return data
             except ValueError:
                 pass
-        return runtime["rapl_cache"]
+        cpu_c = _read_cpu_clocks()
+        gpu_c = _read_gpu_clocks()
+        hw_sig = f"{cpu_c['model']}|{cpu_c['hw_min']}-{cpu_c['hw_max']}|{gpu_c['model']}|{gpu_c['rpn']}-{gpu_c['rp0']}"
+        fallback = {
+            "ok": True,
+            "hw_sig": hw_sig,
+            "cpu": {
+                "supported": cpu_c["supported"],
+                "model": cpu_c["model"],
+                "hw_min_mhz": cpu_c["hw_min"],
+                "hw_max_mhz": cpu_c["hw_max"],
+                "avail_mhz": cpu_c["avail_mhz"],
+                "driver": cpu_c["driver"],
+            },
+            "gpu": gpu_c,
+            "rapl": runtime["oc_cache"].get("rapl", {}),
+        }
+        runtime["oc_cache"] = fallback
+        runtime["oc_cache_ts"] = now
+        return fallback
 
-    def _normalize_cpu_pair(min_mhz: int, max_mhz: int) -> tuple[int, int]:
-        clks = _read_cpu_clocks()
-        hmin = int(clks["hw_min"])
-        hmax = int(clks["hw_max"])
+    def _pick_balanced_gpu_mhz(gpu_c: dict) -> int:
+        if not gpu_c.get("supported"):
+            return 0
+        steps = [s for s in (gpu_c.get("steps_mhz") or []) if s > 0]
+        if not steps:
+            return 0
+        rpn = int(gpu_c.get("rpn") or steps[0])
+        rp0 = int(gpu_c.get("rp0") or steps[-1])
+        ideal = rpn + round((rp0 - rpn) * 0.65)
+        return min(steps, key=lambda s: abs(s - ideal))
+
+    def _normalize_cpu_pair(min_mhz: int, max_mhz: int, cpu_c: dict | None = None) -> tuple[int, int]:
+        clks = cpu_c or _read_cpu_clocks()
+        if not clks.get("supported"):
+            return 0, 0
+        hmin = int(clks.get("hw_min") or clks.get("hw_min_mhz") or 0)
+        hmax = int(clks.get("hw_max") or clks.get("hw_max_mhz") or 0)
+        if hmin <= 0 or hmax < hmin:
+            return 0, 0
+        avail = clks.get("avail_mhz") or []
         mn = 0 if int(min_mhz) <= 0 else max(hmin, min(int(min_mhz), hmax))
         mx = 0 if int(max_mhz) <= 0 else max(hmin, min(int(max_mhz), hmax))
+        if mn > 0 and avail:
+            mn = min(avail, key=lambda x: abs(x - mn))
+        if mx > 0 and avail:
+            mx = min(avail, key=lambda x: abs(x - mx))
         if mn > 0 and mx > 0 and mn > mx:
             mn = mx
         return mn, mx
 
-    def _defaults() -> dict:
-        gpu_boost = True
+    def _defaults(caps: dict | None = None) -> dict:
+        c = caps or _read_oc_caps_cached(force=True)
+        gpu_c = c.get("gpu") or _read_gpu_clocks()
+        gpu_boost = bool(gpu_c.get("supported", False))
         if main_cfg_path.is_file():
             try:
                 mc = _json.loads(main_cfg_path.read_text(encoding="utf-8"))
                 if isinstance(mc, dict) and "gpu_freq_boost" in mc:
-                    gpu_boost = bool(mc["gpu_freq_boost"])
+                    gpu_boost = bool(mc["gpu_freq_boost"]) and bool(gpu_c.get("supported", False))
             except (OSError, ValueError):
                 pass
+        def_gpu_mhz = _pick_balanced_gpu_mhz(gpu_c) if gpu_boost else 0
         return {
+            "calibrated_hw_sig": c.get("hw_sig", ""),
             "gpu_force_render": _check_crocus(),
             "wine_force_opengl": False,
-            "gpu_freq_boost": gpu_boost,
-            "gpu_target_mhz": 450 if gpu_boost else 0,
+            "gpu_freq_boost": gpu_boost and def_gpu_mhz > 0,
+            "gpu_target_mhz": def_gpu_mhz,
             "cpu_freq_enabled": False,
             "cpu_min_mhz": 0,
             "cpu_max_mhz": 0,
@@ -2170,8 +2330,28 @@ def _gbp_install_daemon_hooks() -> None:
             "notify_on_game": True,
         }
 
-    def _load_cfg() -> dict:
-        base = _defaults()
+    def _sanitize_main_config() -> None:
+        if not main_cfg_path.is_file():
+            return
+        try:
+            mc = _json.loads(main_cfg_path.read_text(encoding="utf-8"))
+            if isinstance(mc, dict):
+                changed = False
+                for k in ("drop_caches_on_game", "zram_tune_enabled"):
+                    if mc.get(k) is True:
+                        mc[k] = False
+                        changed = True
+                if changed:
+                    mtmp = main_cfg_path.with_suffix(".tmp")
+                    mtmp.write_text(_json.dumps(mc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                    mtmp.replace(main_cfg_path)
+        except (OSError, ValueError):
+            pass
+
+    def _load_cfg(self_obj=None) -> dict:
+        caps = _read_oc_caps_cached()
+        cur_sig = caps.get("hw_sig", "")
+        base = _defaults(caps)
         if pro_cfg_path.is_file():
             try:
                 raw = _json.loads(pro_cfg_path.read_text(encoding="utf-8"))
@@ -2180,7 +2360,35 @@ def _gbp_install_daemon_hooks() -> None:
             except (OSError, ValueError):
                 pass
         else:
-            _save_cfg(base)
+            _save_cfg(base, self_obj)
+
+        # Auto-kalibrasi ulang jika pertama install atau pindah ke laptop/PC lain
+        if not runtime["calibrated"] or (cur_sig and base.get("calibrated_hw_sig") != cur_sig):
+            cpu_c = caps.get("cpu") or {}
+            gpu_c = caps.get("gpu") or {}
+            if not cpu_c.get("supported"):
+                base["cpu_freq_enabled"] = False
+                base["cpu_min_mhz"] = 0
+                base["cpu_max_mhz"] = 0
+            elif base.get("cpu_min_mhz", 0) > 0 or base.get("cpu_max_mhz", 0) > 0:
+                mn, mx = _normalize_cpu_pair(int(base["cpu_min_mhz"]), int(base["cpu_max_mhz"]), cpu_c)
+                base["cpu_min_mhz"], base["cpu_max_mhz"] = mn, mx
+
+            if not gpu_c.get("supported"):
+                base["gpu_freq_boost"] = False
+                base["gpu_target_mhz"] = 0
+            else:
+                steps = [s for s in (gpu_c.get("steps_mhz") or []) if s > 0]
+                tm = int(base.get("gpu_target_mhz", 0) or 0)
+                if tm > 0 and steps:
+                    base["gpu_target_mhz"] = min(steps, key=lambda s: abs(s - tm))
+                elif base.get("gpu_freq_boost") and steps:
+                    base["gpu_target_mhz"] = _pick_balanced_gpu_mhz(gpu_c)
+
+            if cur_sig:
+                base["calibrated_hw_sig"] = cur_sig
+            runtime["calibrated"] = True
+            _save_cfg(base, self_obj)
         return base
 
     def _save_cfg(cfg: dict, self_obj=None) -> None:
@@ -2329,12 +2537,17 @@ def _gbp_install_daemon_hooks() -> None:
     def _effective_gpu_mhz(cfg: dict) -> int:
         if not cfg.get("gpu_freq_boost", False):
             return 0
+        gpu_c = _read_gpu_clocks()
+        if not gpu_c.get("supported"):
+            return 0
         target = int(cfg.get("gpu_target_mhz", 0) or 0)
         ts = runtime["thermal_state"]
         if ts == "capped_dynamic":
             return 0
-        if ts == "capped_450" and target > 450:
-            return 450
+        if ts == "capped_450":
+            mid = _pick_balanced_gpu_mhz(gpu_c)
+            if mid > 0 and target > mid:
+                return mid
         return target
 
     def _effective_cpu_mhz(cfg: dict) -> tuple[int, int]:
@@ -2359,7 +2572,7 @@ def _gbp_install_daemon_hooks() -> None:
 
     def _enter_game(self_obj, is_transition: bool = False) -> None:
         with state_lock:
-            cfg = _load_cfg()
+            cfg = _load_cfg(self_obj)
             gmhz = _effective_gpu_mhz(cfg)
             cmin, cmax = _effective_cpu_mhz(cfg)
             pa = "1" if cfg.get("pause_ananicy_on_game", True) else "0"
@@ -2406,7 +2619,7 @@ def _gbp_install_daemon_hooks() -> None:
     def _exit_game(self_obj, is_transition: bool = False) -> None:
         with state_lock:
             was = runtime["in_game"]
-            cfg = _load_cfg()
+            cfg = _load_cfg(self_obj)
             rc, _, err = _run(["sudo", "-n", helper_bin, "force-perf", "off"], timeout=8)
             if rc != 0:
                 _run(["sudo", "-n", helper_bin, "gpu-boost", "off"], timeout=5)
@@ -2422,7 +2635,7 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["boosted_games"] = []
             runtime["demoted_bg"] = 0
             runtime["gpu_floor_mhz"] = None
-            runtime["rapl_cache_ts"] = 0.0
+            runtime["oc_cache_ts"] = 0.0
             if is_transition and was:
                 _notify("Game Booster Normal", "CPU, GPU, RAPL, EPB, ananicy & service dikembalikan.")
 
@@ -2435,6 +2648,8 @@ def _gbp_install_daemon_hooks() -> None:
         if temp is None:
             return
         lim = float(cfg.get("thermal_limit_c", 82))
+        gpu_c = _read_gpu_clocks()
+        mid_gpu = _pick_balanced_gpu_mhz(gpu_c)
         target = int(cfg.get("gpu_target_mhz", 0) or 0) if cfg.get("gpu_freq_boost", False) else 0
 
         if temp >= lim + 4.0 and runtime["thermal_state"] != "capped_dynamic":
@@ -2452,8 +2667,8 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["cool_ticks"] = 0
             if runtime["hot_ticks"] >= 2:
                 _run(["sudo", "-n", helper_bin, "rapl-cap", "off"], timeout=4)
-                if target > 450:
-                    _run(["sudo", "-n", helper_bin, "gpu-temp-cap", "450"], timeout=4)
+                if mid_gpu > 0 and target > mid_gpu:
+                    _run(["sudo", "-n", helper_bin, "gpu-temp-cap", str(mid_gpu)], timeout=4)
                 runtime["thermal_state"] = "capped_450"
                 runtime["hot_ticks"] = 0
                 _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — RAPL dikembalikan & GPU diturunkan.")
@@ -2469,8 +2684,9 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["hot_ticks"] = 0
             runtime["cool_ticks"] = 0
 
-    def _build_status() -> dict:
-        cfg = _load_cfg()
+    def _build_status(self_obj=None) -> dict:
+        cfg = _load_cfg(self_obj)
+        caps = _read_oc_caps_cached()
         rc_an, _, _ = _run(["systemctl", "is-active", "--quiet", "ananicy-cpp"], timeout=2)
         rc_ls, _, _ = _run(["systemctl", "--user", "is-active", "--quiet", "localsearch-3.service"], timeout=2)
         rc_au, _, _ = _run(["systemctl", "--user", "is-enabled", "--quiet", "game-booster.service"], timeout=2)
@@ -2480,7 +2696,7 @@ def _gbp_install_daemon_hooks() -> None:
             "live": {
                 "cpu": _read_cpu_clocks(),
                 "gpu": _read_gpu_clocks(),
-                "rapl": _read_oc_caps_cached(),
+                "rapl": caps.get("rapl") or {},
                 "cpu_gov": _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
                 "swappiness": _read_first_line("/proc/sys/vm/swappiness"),
                 "cpu_temp": _read_cpu_temp(),
@@ -2500,6 +2716,8 @@ def _gbp_install_daemon_hooks() -> None:
         }
 
     def _watchdog(self_obj) -> None:
+        _sanitize_main_config()
+        _load_cfg(self_obj)
         last_mode = None
         last_reapply = 0.0
         while not self_obj.stop_event.is_set():
@@ -2511,7 +2729,7 @@ def _gbp_install_daemon_hooks() -> None:
             elif cur_mode != "game" and last_mode == "game":
                 _exit_game(self_obj, is_transition=True)
             elif cur_mode == "game":
-                _thermal_tick(_load_cfg())
+                _thermal_tick(_load_cfg(self_obj))
                 if now - last_reapply >= 6.0:
                     _enter_game(self_obj, is_transition=False)
                     last_reapply = now
@@ -2534,15 +2752,23 @@ def _gbp_install_daemon_hooks() -> None:
         if isinstance(req, dict):
             cmd = req.get("cmd")
             if cmd == "pro_status":
-                return _build_status()
+                return _build_status(self_obj)
             if cmd == "pro_set_profile":
                 prof = str(req.get("profile", "custom"))
-                cfg = _load_cfg()
+                cfg = _load_cfg(self_obj)
                 cpu_c = _read_cpu_clocks()
                 gpu_c = _read_gpu_clocks()
-                hmin = int(cpu_c["hw_min"])
-                hmax = int(cpu_c["hw_max"])
-                rp0 = int(gpu_c.get("rp0") or 650)
+                hmin = int(cpu_c.get("hw_min") or 0)
+                hmax = int(cpu_c.get("hw_max") or 0)
+                span = max(0, hmax - hmin)
+                rpn = int(gpu_c.get("rpn") or 0)
+                rp0 = int(gpu_c.get("rp0") or 0)
+                gsteps = [s for s in (gpu_c.get("steps_mhz") or []) if s > 0]
+
+                def _snap_g(target_g: int) -> int:
+                    if not gpu_c.get("supported") or not gsteps:
+                        return 0
+                    return min(gsteps, key=lambda s: abs(s - target_g))
 
                 if prof == "idle":
                     cfg.update({
@@ -2557,46 +2783,54 @@ def _gbp_install_daemon_hooks() -> None:
                     })
                     _save_cfg(cfg, self_obj)
                     _th.Thread(target=_exit_game, args=(self_obj, False), daemon=True).start()
-                    return _build_status()
+                    return _build_status(self_obj)
 
                 if prof == "balanced":
+                    mn, mx = _normalize_cpu_pair(hmin + round(span * 0.25), hmin + round(span * 0.65), cpu_c)
+                    gm = _snap_g(rpn + round((rp0 - rpn) * 0.65))
                     cfg.update({
                         "power_balance_profile": "balanced",
-                        "cpu_freq_enabled": True,
-                        "cpu_min_mhz": max(hmin, min(1100, hmax)),
-                        "cpu_max_mhz": max(hmin, min(1800, hmax)),
-                        "gpu_freq_boost": True,
-                        "gpu_target_mhz": min(450, rp0),
+                        "cpu_freq_enabled": bool(cpu_c.get("supported")),
+                        "cpu_min_mhz": mn,
+                        "cpu_max_mhz": mx,
+                        "gpu_freq_boost": gm > 0,
+                        "gpu_target_mhz": gm,
                         "oc_sustained_boost": True,
                     })
                 elif prof == "cpu_focus":
+                    mn, mx = _normalize_cpu_pair(hmin + round(span * 0.55), hmax, cpu_c)
+                    gm = _snap_g(rpn + round((rp0 - rpn) * 0.45))
                     cfg.update({
                         "power_balance_profile": "cpu_focus",
-                        "cpu_freq_enabled": True,
-                        "cpu_min_mhz": max(hmin, min(1600, hmax)),
-                        "cpu_max_mhz": hmax,
-                        "gpu_freq_boost": True,
-                        "gpu_target_mhz": min(400, rp0),
+                        "cpu_freq_enabled": bool(cpu_c.get("supported")),
+                        "cpu_min_mhz": mn,
+                        "cpu_max_mhz": mx,
+                        "gpu_freq_boost": gm > 0,
+                        "gpu_target_mhz": gm,
                         "oc_sustained_boost": True,
                     })
                 elif prof == "gpu_focus":
+                    mn, mx = _normalize_cpu_pair(hmin, hmin + round(span * 0.40), cpu_c)
+                    gm = _snap_g(rp0)
                     cfg.update({
                         "power_balance_profile": "gpu_focus",
-                        "cpu_freq_enabled": True,
-                        "cpu_min_mhz": hmin,
-                        "cpu_max_mhz": max(hmin, min(1400, hmax)),
-                        "gpu_freq_boost": True,
-                        "gpu_target_mhz": rp0,
+                        "cpu_freq_enabled": bool(cpu_c.get("supported")),
+                        "cpu_min_mhz": mn,
+                        "cpu_max_mhz": mx,
+                        "gpu_freq_boost": gm > 0,
+                        "gpu_target_mhz": gm,
                         "oc_sustained_boost": True,
                     })
                 elif prof == "max_spec":
+                    mn, mx = _normalize_cpu_pair(hmax, hmax, cpu_c)
+                    gm = _snap_g(rp0)
                     cfg.update({
                         "power_balance_profile": "max_spec",
-                        "cpu_freq_enabled": True,
-                        "cpu_min_mhz": hmax,
-                        "cpu_max_mhz": hmax,
-                        "gpu_freq_boost": True,
-                        "gpu_target_mhz": rp0,
+                        "cpu_freq_enabled": bool(cpu_c.get("supported")),
+                        "cpu_min_mhz": mn,
+                        "cpu_max_mhz": mx,
+                        "gpu_freq_boost": gm > 0,
+                        "gpu_target_mhz": gm,
                         "oc_sustained_boost": True,
                     })
                 else:
@@ -2608,10 +2842,10 @@ def _gbp_install_daemon_hooks() -> None:
                     _th.Thread(target=_enter_game, args=(self_obj, False), daemon=True).start()
                 else:
                     _th.Thread(target=_sync_cpu_if_needed, args=(self_obj, cfg), daemon=True).start()
-                return _build_status()
+                return _build_status(self_obj)
 
             if cmd == "pro_set_cpu_freq":
-                cfg = _load_cfg()
+                cfg = _load_cfg(self_obj)
                 try:
                     raw_min = int(req.get("min_mhz", 0) or 0)
                     raw_max = int(req.get("max_mhz", 0) or 0)
@@ -2624,19 +2858,22 @@ def _gbp_install_daemon_hooks() -> None:
                 cfg["power_balance_profile"] = "custom"
                 _save_cfg(cfg, self_obj)
                 _sync_cpu_if_needed(self_obj, cfg)
-                return _build_status()
+                return _build_status(self_obj)
 
             if cmd == "pro_set":
                 key = str(req.get("key", ""))
                 val = req.get("value")
-                cfg = _load_cfg()
+                cfg = _load_cfg(self_obj)
                 if key not in cfg:
                     return {"ok": False, "error": f"Unknown key: {key}"}
                 if key == "gpu_target_mhz":
-                    rp0 = int(_read_gpu_clocks().get("rp0") or 650)
+                    gpu_c = _read_gpu_clocks()
+                    steps = gpu_c.get("steps_mhz") or [0]
                     iv = int(val) if str(val).isdigit() else 0
-                    if iv < 0 or iv > max(650, rp0):
-                        return {"ok": False, "error": f"MHz di luar batas hardware (0-{rp0})"}
+                    if iv > 0 and len(steps) > 1:
+                        iv = min([s for s in steps if s > 0], key=lambda s: abs(s - iv))
+                    elif iv <= 0:
+                        iv = 0
                     cfg["gpu_target_mhz"] = iv
                     cfg["gpu_freq_boost"] = iv > 0
                     cfg["power_balance_profile"] = "custom"
@@ -2656,9 +2893,9 @@ def _gbp_install_daemon_hooks() -> None:
                 else:
                     cfg[key] = bool(val)
                     if key == "gpu_freq_boost":
-                        rp0 = int(_read_gpu_clocks().get("rp0") or 650)
+                        gpu_c = _read_gpu_clocks()
                         if cfg[key] and int(cfg.get("gpu_target_mhz", 0)) == 0:
-                            cfg["gpu_target_mhz"] = min(450, rp0)
+                            cfg["gpu_target_mhz"] = _pick_balanced_gpu_mhz(gpu_c)
                         elif not cfg[key]:
                             cfg["gpu_target_mhz"] = 0
                 _save_cfg(cfg, self_obj)
@@ -2672,14 +2909,14 @@ def _gbp_install_daemon_hooks() -> None:
                 elif getattr(self_obj, "mode", "idle") == "game" or runtime["in_game"]:
                     runtime["thermal_state"] = "normal"
                     _th.Thread(target=_enter_game, args=(self_obj, False), daemon=True).start()
-                return _build_status()
+                return _build_status(self_obj)
 
             if cmd == "pro_apply_now":
                 _enter_game(self_obj, is_transition=False)
-                return _build_status()
+                return _build_status(self_obj)
             if cmd == "pro_revert_now":
                 _exit_game(self_obj, is_transition=True)
-                return _build_status()
+                return _build_status(self_obj)
             if cmd == "pro_kill_legacy":
                 return {"ok": True, "killed": _kill_legacy()}
             if cmd == "pro_daemon_autostart":
