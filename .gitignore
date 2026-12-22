@@ -23,3 +23,5 @@ release_config.json
 *.token
 *.key
 *.pem
+
+patch_*.py
