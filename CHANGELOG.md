@@ -1,8 +1,21 @@
-# Riwayat Pembaruan (Changelog) — Game Booster Pro
+# Riwayat Pembaruan (Changelog) — GameTools
 
 Oleh **Yuda Dev Software** (Pembuat: **Yuda**). Versi terbaru selalu berada di paling atas.
 
 <!-- AUTO_CHANGELOG_BODY -->
+
+## v1.3.0 — 2026-12-22 *(dibanding `v1.2.0`)*
+
+### Ringkasan Pembaruan
+- Rebrand Game Booster Pro menjadi GameTools & pindah repo ke YudaKunz/GameTools
+
+### Perubahan dari `v1.2.0` → `v1.3.0`
+**Daftar Commit:**
+- chore: hapus skrip patch sementara & abaikan patch_*.py (`aa708c2`)
+**Diperbarui:** `.github/workflows/build-windows-exe.yml`, `.gitignore`, `PKGBUILD`, `daemon.py`, `game-booster-ctl`, `game-booster.desktop`, `game-booster.install`, `game-booster.service`, `helper.py`, `install.sh`, `release.py`, `ui.py`, `windows/build_windows.bat`, `windows/game_booster_win.py`
+**Dihapus:** `patch_auto_hw_specs.py`
+
+---
 
 ## v1.2.0 — 2026-12-22 *(dibanding `v1.1.0`)*
 

@@ -1,11 +1,11 @@
-# Game Booster Pro
+# GameTools
 
 <!-- AUTO_VERSION_START -->
-> **Versi Terbaru:** `v1.2.0` (2026-12-22) • [⬇️ Scroll ke Bawah untuk Unduh & Install](#unduh--install) • [📜 Semua Perubahan](CHANGELOG.md)
+> **Versi Terbaru:** `v1.3.0` (2026-12-22) • [⬇️ Scroll ke Bawah untuk Unduh & Install](#unduh--install) • [📜 Semua Perubahan](CHANGELOG.md)
 <!-- AUTO_VERSION_END -->
 
 
-![Version](https://img.shields.io/badge/version-1.2.0-2a64d9)
+![Version](https://img.shields.io/badge/version-1.3.0-2a64d9)
 ![Platform](https://img.shields.io/badge/platform-CachyOS%20Linux%20%7C%20Windows%2010%2F11-1a2130)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![License](https://img.shields.io/badge/license-MIT-2ea043)
@@ -176,12 +176,12 @@ game-booster
 - **Python 3.10+** (dengan dukungan bawaan `tkinter` — tanpa library pip eksternal untuk menjalankan source)
 
 ### Opsi A — Jalankan Langsung dari Source
-1. Salin folder `windows/` beserta file `LICENSE` ke Windows (misalnya `D:\GameBooster\`).
+1. Salin folder `windows/` beserta file `LICENSE` ke Windows (misalnya `D:\GameTools\`).
 2. Buka PowerShell atau Command Prompt (disarankan **Run as administrator** agar opsi jeda `WSearch`/`SysMain` dan perubahan `powercfg` berjalan penuh).
 3. Jalankan:
 
 ```cmd
-cd /d D:\GameBooster
+cd /d D:\GameTools
 python game_booster_win.py
 ```
 
@@ -189,12 +189,12 @@ python game_booster_win.py
 Klik ganda **`windows\build_windows.bat`** atau jalankan lewat Command Prompt:
 
 ```cmd
-cd /d D:\GameBooster
+cd /d D:\GameTools
 python -m pip install --upgrade pyinstaller
-python -m PyInstaller --onefile --noconsole --clean --name "GameBooster-YudaDev" game_booster_win.py
+python -m PyInstaller --onefile --noconsole --clean --name "GameTools-YudaDev" game_booster_win.py
 ```
 
-Hasil build tunggal tersedia di: `dist\GameBooster-YudaDev.exe`.
+Hasil build tunggal tersedia di: `dist\GameTools-YudaDev.exe`.
 
 > **Verifikasi cepat di Windows 10:** Buka **Task Manager** berdampingan dengan tab **Dashboard Realtime**. Pastikan angka CPU `%`, RAM `GB`, dan GPU 3D `%` selaras. Saat boost diaktifkan, cek tab **Details**: prioritas `javaw.exe` berubah menjadi **High** dan `firefox.exe` menjadi **Below normal**.
 
@@ -254,7 +254,7 @@ Pastikan dua opsi lama berikut bernilai `false` di `~/.config/game-booster/confi
 
 ## Lisensi & Kredit
 
-- **Nama Perangkat Lunak:** Game Booster Pro (`v2.0.0`)
+- **Nama Perangkat Lunak:** GameTools (`v2.0.0`)
 - **Pengembang:** Yuda Dev Software
 - **Pembuat:** Yuda
 - **Hak Cipta:** © 2026 Yuda Dev Software
@@ -289,33 +289,36 @@ SOFTWARE.
 
 ## Unduh & Install
 
-> Cukup klik tombol versi terbaru di bawah ini sesuai sistem operasimu. Seluruh file rilis resmi diunggah oleh **Yuda Dev Software** di [GitHub Releases](https://github.com/YudaKunz/game-booster-pro/releases).
+> Cukup klik tombol versi terbaru di bawah ini sesuai sistem operasimu. Seluruh file rilis resmi diunggah oleh **Yuda Dev Software** di [GitHub Releases](https://github.com/YudaKunz/GameTools/releases).
 
-### 1. Unduhan Cepat Versi Terbaru (`v1.2.0`)
+### 1. Unduhan Cepat Versi Terbaru (`v1.3.0`)
 
 | Platform | File Unduhan | Cara Pakai Singkat |
 | :--- | :--- | :--- |
-| **CachyOS / Arch Linux** | Paket `.pkg.tar.zst` di [Halaman Release v1.2.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.2.0) | Jalankan `sudo pacman -U ./game-booster-*.pkg.tar.zst` lalu aktifkan `systemctl --user enable --now game-booster.service` |
-| **Windows 10/11 (EXE Instan)** | `GameBooster-YudaDev-v1.2.0.exe` di [Halaman Release v1.2.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.2.0) *(auto-build GitHub Actions)* | Unduh lalu jalankan (disarankan *Run as administrator*) |
-| **Windows 10/11 (Portable Python)** | [`GameBooster-Pro-Windows-v1.2.0.zip`](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.2.0) | Ekstrak lalu jalankan `python game_booster_win.py` |
+| **CachyOS / Arch Linux** | Paket `.pkg.tar.zst` di [Halaman Release v1.3.0](https://github.com/YudaKunz/GameTools/releases/tag/v1.3.0) | Jalankan `sudo pacman -U ./game-booster-*.pkg.tar.zst` lalu aktifkan `systemctl --user enable --now game-booster.service` |
+| **Windows 10/11 (EXE Instan)** | `GameTools-YudaDev-v1.3.0.exe` di [Halaman Release v1.3.0](https://github.com/YudaKunz/GameTools/releases/tag/v1.3.0) *(auto-build GitHub Actions)* | Unduh lalu jalankan (disarankan *Run as administrator*) |
+| **Windows 10/11 (Portable Python)** | [`GameTools-Windows-v1.3.0.zip`](https://github.com/YudaKunz/GameTools/releases/tag/v1.3.0) | Ekstrak lalu jalankan `python game_booster_win.py` |
 
 *(Jika file `.exe` Windows belum muncul tepat setelah rilis baru, tunggu ±1 menit karena GitHub Actions sedang meng-compile otomatis di cloud.)*
 
-### 2. Log Pembaruan Terbaru (`v1.1.0` → `v1.2.0`)
+### 2. Log Pembaruan Terbaru (`v1.2.0` → `v1.3.0`)
 
 ### Ringkasan Pembaruan
-- Auto-deteksi spesifikasi CPU/GPU multi-vendor (Linux & Windows) + perbaikan fallback & PROCFREQMAX
+- Rebrand Game Booster Pro menjadi GameTools & pindah repo ke YudaKunz/GameTools
 
-### Perubahan dari `v1.1.0` → `v1.2.0`
-**File Baru:** `game-booster.install`, `patch_auto_hw_specs.py`
-**Diperbarui:** `PKGBUILD`, `daemon.py`, `helper.py`, `ui.py`, `windows/game_booster_win.py`
+### Perubahan dari `v1.2.0` → `v1.3.0`
+**Daftar Commit:**
+- chore: hapus skrip patch sementara & abaikan patch_*.py (`aa708c2`)
+**Diperbarui:** `.github/workflows/build-windows-exe.yml`, `.gitignore`, `PKGBUILD`, `daemon.py`, `game-booster-ctl`, `game-booster.desktop`, `game-booster.install`, `game-booster.service`, `helper.py`, `install.sh`, `release.py`, `ui.py`, `windows/build_windows.bat`, `windows/game_booster_win.py`
+**Dihapus:** `patch_auto_hw_specs.py`
 
 ### 3. Arsip Semua Versi Berurutan
 
 | Versi | Tanggal Rilis | Link Unduhan |
 | :--- | :--- | :--- |
-| `v1.2.0` | 2026-12-22 | [Unduh v1.2.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.2.0) |
-| `v1.1.0` | 2026-12-22 | [Unduh v1.1.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.1.0) |
-| `v1.0.0` | 2026-12-22 | [Unduh v1.0.0](https://github.com/YudaKunz/game-booster-pro/releases/tag/v1.0.0) |
+| `v1.3.0` | 2026-12-22 | [Unduh v1.3.0](https://github.com/YudaKunz/GameTools/releases/tag/v1.3.0) |
+| `v1.2.0` | 2026-12-22 | [Unduh v1.2.0](https://github.com/YudaKunz/GameTools/releases/tag/v1.2.0) |
+| `v1.1.0` | 2026-12-22 | [Unduh v1.1.0](https://github.com/YudaKunz/GameTools/releases/tag/v1.1.0) |
+| `v1.0.0` | 2026-12-22 | [Unduh v1.0.0](https://github.com/YudaKunz/GameTools/releases/tag/v1.0.0) |
 
 <!-- AUTO_DOWNLOAD_END -->

@@ -1,5 +1,5 @@
 [Unit]
-Description=Game Booster Daemon (CachyOS Niri)
+Description=GameTools Daemon (CachyOS Niri)
 After=graphical-session.target
 
 [Service]

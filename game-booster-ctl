@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI ringan untuk mengontrol Game Booster di CachyOS Niri."""
+"""CLI ringan untuk mengontrol GameTools di CachyOS Niri."""
 
 import json
 import os
@@ -39,12 +39,12 @@ def integrate_niri() -> None:
         return
     txt = cfg.read_text(encoding="utf-8", errors="ignore")
     if "id.yuda.GameBooster" in txt:
-        print("Window rule Game Booster sudah ada di ~/.config/niri/config.kdl.")
+        print("Window rule GameTools sudah ada di ~/.config/niri/config.kdl.")
     else:
         bak = cfg.with_name("config.kdl.bak.gamebooster")
         bak.write_text(txt, encoding="utf-8")
         rule = (
-            "\n// --- Game Booster Floating Window ---\n"
+            "\n// --- GameTools Floating Window ---\n"
             "window-rule {\n"
             '    match app-id="id.yuda.GameBooster"\n'
             "    open-floating true\n"
@@ -62,7 +62,7 @@ def integrate_niri() -> None:
                     print(rc.stderr.strip())
             else:
                 subprocess.run(["niri", "msg", "action", "load-config-file"], check=False)
-                print(f"Window rule Game Booster ditambahkan & Niri di-reload (backup: {bak.name}).")
+                print(f"Window rule GameTools ditambahkan & Niri di-reload (backup: {bak.name}).")
         else:
             print(f"Window rule ditambahkan (backup: {bak.name}).")
     print("\nOpsional — masukkan 2 baris ini ke blok binds { ... } Niri/iNiR:")

@@ -1,4 +1,4 @@
-"""Game Booster Pro v1.2.0 — Windows 10/11 Native Edition (Auto Hardware Spec Detection)
+"""GameTools v1.3.0 — Windows 10/11 Native Edition (Auto Hardware Spec Detection)
 Copyright (c) 2026 Yuda Dev Software (Pembuat: Yuda)
 Licensed under the MIT License. See LICENSE file.
 """
@@ -26,8 +26,8 @@ if sys.platform != "win32":
 
 import winreg
 
-APP_NAME = "Game Booster Pro"
-APP_VERSION = "1.2.0"
+APP_NAME = "GameTools"
+APP_VERSION = "1.3.0"
 APP_DEV = "Yuda Dev Software"
 APP_AUTHOR = "Yuda"
 APP_COPYRIGHT = "© 2026 Yuda Dev Software"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Auto Release & Auto Changelog Manager — Game Booster Pro
+"""Auto Release & Auto Changelog Manager — GameTools
 Copyright (c) 2026 Yuda Dev Software (Pembuat: Yuda)
 """
 
@@ -26,7 +26,7 @@ CFG_FILE = ROOT / "release_config.json"
 DIST_REL = ROOT / "dist_release"
 
 DEFAULT_CFG = {
-    "repo_name": "game-booster-pro",
+    "repo_name": "GameTools",
     "visibility": "public",
     "auto_build_pkg": True,
 }
@@ -118,7 +118,7 @@ def sync_version_files(new_ver: str, old_ver: str) -> None:
     if UI_FILE.is_file():
         txt = UI_FILE.read_text(encoding="utf-8")
         updated = re.sub(r'(set_version\(\s*")\d+\.\d+\.\d+("\s*\))', rf"\g<1>{new_ver}\g<2>", txt)
-        updated = re.sub(r"(Game Booster Pro v)\d+\.\d+\.\d+", rf"\g<1>{new_ver}", updated)
+        updated = re.sub(r"(GameTools v)\d+\.\d+\.\d+", rf"\g<1>{new_ver}", updated)
         if updated != txt:
             compile(updated, str(UI_FILE), "exec")
             UI_FILE.write_text(updated, encoding="utf-8")
@@ -126,7 +126,7 @@ def sync_version_files(new_ver: str, old_ver: str) -> None:
     if WIN_FILE.is_file():
         txt = WIN_FILE.read_text(encoding="utf-8")
         updated = re.sub(r'(APP_VERSION\s*=\s*")\d+\.\d+\.\d+(")', rf"\g<1>{new_ver}\g<2>", txt)
-        updated = re.sub(r"(Game Booster Pro v)\d+\.\d+\.\d+", rf"\g<1>{new_ver}", updated)
+        updated = re.sub(r"(GameTools v)\d+\.\d+\.\d+", rf"\g<1>{new_ver}", updated)
         if updated != txt:
             compile(updated, str(WIN_FILE), "exec")
             WIN_FILE.write_text(updated, encoding="utf-8")
@@ -235,7 +235,7 @@ def collect_change_summary(prev_tag: str | None, note: str, new_ver: str) -> str
 
 def update_changelog(new_ver: str, prev_tag: str | None, today: str, body_md: str) -> str:
     header = (
-        "# Riwayat Pembaruan (Changelog) — Game Booster Pro\n\n"
+        "# Riwayat Pembaruan (Changelog) — GameTools\n\n"
         "Oleh **Yuda Dev Software** (Pembuat: **Yuda**). Versi terbaru selalu berada di paling atas.\n\n"
         f"{CHANGELOG_MARKER}\n\n"
     )
@@ -276,7 +276,7 @@ def extract_version_archive(changelog_txt: str, repo_slug: str) -> str:
 
 def update_readme(new_ver: str, prev_tag: str | None, today: str, repo_slug: str, body_md: str, changelog_txt: str) -> None:
     if not README_FILE.is_file():
-        README_FILE.write_text("# Game Booster Pro\n", encoding="utf-8")
+        README_FILE.write_text("# GameTools\n", encoding="utf-8")
     txt = README_FILE.read_text(encoding="utf-8")
 
     # 1. Perbarui badge versi
@@ -299,8 +299,8 @@ def update_readme(new_ver: str, prev_tag: str | None, today: str, repo_slug: str
     # 2. Susun blok Unduh & Log Terbaru di paling bawah
     base_rel = f"https://github.com/{repo_slug}/releases"
     latest_url = f"{base_rel}/tag/v{new_ver}"
-    win_zip = f"GameBooster-Pro-Windows-v{new_ver}.zip"
-    win_exe = f"GameBooster-YudaDev-v{new_ver}.exe"
+    win_zip = f"GameTools-Windows-v{new_ver}.zip"
+    win_exe = f"GameTools-YudaDev-v{new_ver}.exe"
     prev_lbl = f"`{prev_tag}` → `v{new_ver}`" if prev_tag else f"`v{new_ver}` (Rilis Awal)"
     archive_tbl = extract_version_archive(changelog_txt, repo_slug)
 
@@ -348,7 +348,7 @@ def build_assets(new_ver: str, build_pkg: bool) -> list[Path]:
     assets: list[Path] = []
 
     # 1. Bundel ZIP Windows portabel
-    zip_path = DIST_REL / f"GameBooster-Pro-Windows-v{new_ver}.zip"
+    zip_path = DIST_REL / f"GameTools-Windows-v{new_ver}.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rel in ("windows/game_booster_win.py", "windows/build_windows.bat", "LICENSE", "README.md", "CHANGELOG.md"):
             fp = ROOT / rel
@@ -417,10 +417,10 @@ def ensure_github_repo(repo_name: str, visibility: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Auto-release Game Booster Pro ke GitHub")
+    parser = argparse.ArgumentParser(description="Auto-release GameTools ke GitHub")
     parser.add_argument("bump", nargs="?", default="patch", help="current | patch | minor | major | X.Y.Z")
     parser.add_argument("note", nargs="?", default="", help="Catatan singkat perubahan versi ini")
-    parser.add_argument("--repo", default="", help="Nama repo GitHub (default: game-booster-pro)")
+    parser.add_argument("--repo", default="", help="Nama repo GitHub (default: GameTools)")
     parser.add_argument("--public", action="store_true", help="Paksa repo otomatis menjadi PUBLIC")
     parser.add_argument("--private", action="store_true", help="Paksa repo menjadi PRIVATE")
     parser.add_argument("--skip-pkg", action="store_true", help="Lewati build paket .pkg.tar.zst Linux")
@@ -480,27 +480,27 @@ def main() -> int:
     run(["git", "push", "-u", "origin", "main"], check=True, capture=False)
 
     # Buat atau perbarui tag berurutan lalu push (memicu auto-build EXE Windows)
-    run(["git", "tag", "-fa", tag, "-m", f"Game Booster Pro {tag}"], check=True)
+    run(["git", "tag", "-fa", tag, "-m", f"GameTools {tag}"], check=True)
     run(["git", "push", "origin", tag, "--force"], check=True, capture=False)
 
     assets = build_assets(new_ver, build_pkg=(cfg["auto_build_pkg"] and not args.skip_pkg))
     notes_file = DIST_REL / f"release_notes_{tag}.md"
     notes_content = (
-        f"## Game Booster Pro {tag} — Yuda Dev Software\n\n"
+        f"## GameTools {tag} — Yuda Dev Software\n\n"
         f"{body_md}\n\n"
         f"---\n"
         f"**Panduan Unduh Cepat:**\n"
         f"- **CachyOS Linux:** Unduh file `.pkg.tar.zst` di bawah → `sudo pacman -U ./game-booster-*.pkg.tar.zst`\n"
-        f"- **Windows 10/11:** Unduh `GameBooster-YudaDev-{tag}.exe` *(otomatis dibuat GitHub Actions dalam ±1 menit)* atau `GameBooster-Pro-Windows-{tag}.zip`.\n"
+        f"- **Windows 10/11:** Unduh `GameTools-YudaDev-{tag}.exe` *(otomatis dibuat GitHub Actions dalam ±1 menit)* atau `GameTools-Windows-{tag}.zip`.\n"
     )
     notes_file.write_text(notes_content, encoding="utf-8")
 
     if run(["gh", "release", "view", tag]).returncode == 0:
-        run(["gh", "release", "edit", tag, "--title", f"Game Booster Pro {tag}", "--notes-file", str(notes_file)], check=True)
+        run(["gh", "release", "edit", tag, "--title", f"GameTools {tag}", "--notes-file", str(notes_file)], check=True)
         if assets:
             run(["gh", "release", "upload", tag, *[str(a) for a in assets], "--clobber"], check=True, capture=False)
     else:
-        cmd = ["gh", "release", "create", tag, *[str(a) for a in assets], "--title", f"Game Booster Pro {tag}", "--notes-file", str(notes_file)]
+        cmd = ["gh", "release", "create", tag, *[str(a) for a in assets], "--title", f"GameTools {tag}", "--notes-file", str(notes_file)]
         run(cmd, check=True, capture=False)
 
     print("\n=== RILIS OTOMATIS SELESAI ===")

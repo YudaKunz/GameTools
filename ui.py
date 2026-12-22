@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Game Booster UI — Native GTK4 + Libadwaita + Cairo untuk CachyOS Linux (Niri Wayland).
+GameTools UI — Native GTK4 + Libadwaita + Cairo untuk CachyOS Linux (Niri Wayland).
 """
 
 from __future__ import annotations
@@ -779,7 +779,7 @@ def _gb_pro_attach_ui(group) -> None:
                     nb = _sh.which("notify-send")
                     if nb:
                         _sp.Popen(
-                            [nb, "-a", "Game Booster", "-t", "3000", "Game Booster Aktif di Latar Belakang",
+                            [nb, "-a", "GameTools", "-t", "3000", "GameTools Aktif di Latar Belakang",
                              "GUI ditutup agar hemat RAM/CPU; optimasi & deteksi game tetap berjalan."],
                             stdout=_sp.DEVNULL,
                             stderr=_sp.DEVNULL,
@@ -832,9 +832,9 @@ def _gb_pro_attach_ui(group) -> None:
         root = status_row.get_root()
         if hasattr(Adw, "AboutDialog"):
             dlg = Adw.AboutDialog()
-            dlg.set_application_name("Game Booster Pro")
+            dlg.set_application_name("GameTools")
             dlg.set_developer_name("Yuda Dev Software")
-            dlg.set_version("1.2.0")
+            dlg.set_version("1.3.0")
             dlg.set_developers(["Yuda (Yuda Dev Software)"])
             dlg.set_copyright("© 2026 Yuda Dev Software")
             dlg.set_license_type(Gtk.License.MIT_X11)
@@ -860,7 +860,7 @@ def _gb_pro_attach_ui(group) -> None:
         box.set_margin_start(14)
         box.set_margin_end(14)
         hdr = Gtk.Label(
-            label="Game Booster Pro v1.2.0 — Yuda Dev Software\n"
+            label="GameTools v1.3.0 — Yuda Dev Software\n"
                   "Pembuat: Yuda • © 2026 Yuda Dev Software • Lisensi: MIT"
         )
         hdr.set_xalign(0.0)
@@ -877,7 +877,7 @@ def _gb_pro_attach_ui(group) -> None:
 
     about_row = _safe_row(
         "Tentang Yuda Dev Software & Lisensi",
-        "Game Booster Pro v1.2.0 • Pembuat: Yuda • © 2026 Yuda Dev Software (MIT License)",
+        "GameTools v1.3.0 • Pembuat: Yuda • © 2026 Yuda Dev Software (MIT License)",
     )
     btn_about = Gtk.Button(label="Lihat Lisensi")
     btn_about.set_valign(Gtk.Align.CENTER)
@@ -1109,7 +1109,7 @@ class AddGameDialog(Gtk.Window):
 
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application) -> None:
-        super().__init__(application=app, title="Game Booster")
+        super().__init__(application=app, title="GameTools")
         self.set_default_size(960, 690)
 
         self._updating_ui = False
@@ -1179,7 +1179,7 @@ class MainWindow(Adw.ApplicationWindow):
         toolbar_view.add_top_bar(header)
         self.view_stack.add_titled_with_icon(self._build_tab_switch(), "switch", "Game Switch", "applications-games-symbolic")
         self.view_stack.add_titled_with_icon(self._build_tab_library(), "library", "Sortir Game", "view-list-symbolic")
-        self.view_stack.add_titled_with_icon(self._build_tab_booster(), "booster", "Game Booster", "preferences-system-symbolic")
+        self.view_stack.add_titled_with_icon(self._build_tab_booster(), "booster", "GameTools", "preferences-system-symbolic")
         self.view_stack.add_titled_with_icon(self._build_tab_system(), "system", "Sistem & Niri", "utilities-terminal-symbolic")
 
         toolbar_view.set_content(self.view_stack)
@@ -1199,7 +1199,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.hero_card.add_css_class("gm-card")
 
         hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
-        self.hero_title = Gtk.Label(label="Game Booster — Balanced", xalign=0)
+        self.hero_title = Gtk.Label(label="GameTools — Balanced", xalign=0)
         self.hero_title.add_css_class("gm-title-lg")
         self.hero_sub = Gtk.Label(label="Menunggu deteksi game terdaftar atau file .exe Wine/Proton...", xalign=0, wrap=True)
         self.hero_sub.add_css_class("gm-dim")
@@ -1481,7 +1481,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         g3 = Adw.PreferencesGroup(
             title="Daftar Proses &amp; Folder Scan",
-            description="Pisahkan dengan koma. Niri, iNiR, PipeWire, Tailscale, dan Game Booster selalu dilindungi.",
+            description="Pisahkan dengan koma. Niri, iNiR, PipeWire, Tailscale, dan GameTools selalu dilindungi.",
         )
         self.hogs_row = Adw.EntryRow(title="Background Hogs")
         self.dirs_row = Adw.EntryRow(title="Folder Scan .exe")
@@ -1572,7 +1572,7 @@ class MainWindow(Adw.ApplicationWindow):
         rm_cmd = "sudo pacman -Rns game-booster"
         g_rm = Adw.PreferencesGroup(
             title="Hapus Software (Uninstall Bersih)",
-            description="Jalankan di terminal fish jika suatu saat ingin menghapus Game Booster:",
+            description="Jalankan di terminal fish jika suatu saat ingin menghapus GameTools:",
         )
         lbl_rm = Gtk.Label(label=rm_cmd, xalign=0, selectable=True)
         lbl_rm.add_css_class("gm-log")
@@ -1599,7 +1599,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _apply_update(self, st: dict[str, Any], games_resp: dict[str, Any] | None) -> bool:
         if not st.get("ok"):
             self.status_pill.set_text("DAEMON OFFLINE")
-            self.hero_title.set_text("Daemon Game Booster Tidak Terhubung")
+            self.hero_title.set_text("Daemon GameTools Tidak Terhubung")
             self.hero_sub.set_text(st.get("error", "Menghubungkan ulang..."))
             return False
 
@@ -1639,7 +1639,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.status_pill.set_text("BALANCED")
             self.status_pill.add_css_class("gm-pill-idle")
             self.hero_card.remove_css_class("gm-card-active")
-            self.hero_title.set_text("Game Booster — Siaga Otomatis")
+            self.hero_title.set_text("GameTools — Siaga Otomatis")
             self.hero_sub.set_text("Membuka game terdaftar atau file .exe Wine/Proton akan memicu Game Mode seketika.")
             self.quick_toggle_btn.set_label("Aktifkan Game Mode")
 

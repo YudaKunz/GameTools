@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-only minimal helper dengan strict validation untuk Game Booster."""
+"""Root-only minimal helper dengan strict validation untuk GameTools."""
 
 import os
 import subprocess

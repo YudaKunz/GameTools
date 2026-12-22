@@ -50,7 +50,7 @@ EOF
 cat > "${DESKTOP_DIR}/niri-gamemode.desktop" <<EOF
 [Desktop Entry]
 Name=Niri GameMode Switcher
-Comment=Game Booster & Auto .exe Session Switcher untuk CachyOS Niri
+Comment=GameTools & Auto .exe Session Switcher untuk CachyOS Niri
 Exec=${BIN_DIR}/niri-gamemode-ui
 Icon=applications-games
 Terminal=false

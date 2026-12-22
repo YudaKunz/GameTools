@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Game Booster Daemon (CachyOS Linux + Niri Wayland + Intel i915 + ZRAM/HDD)
+GameTools Daemon (CachyOS Linux + Niri Wayland + Intel i915 + ZRAM/HDD)
 Ringan, Python stdlib murni (<15 MB RAM).
 """
 
@@ -751,7 +751,7 @@ class GameBoosterDaemon:
         self._restore_crash_state()
 
         self.metrics: dict[str, Any] = self.monitor.sample(self._get_power_profile(), self.has_zram)
-        self._log("Game Booster daemon siap. Deep Boost Helper: " + ("AKTIF" if self.helper_ok else "nonaktif (mode aman)"))
+        self._log("GameTools daemon siap. Deep Boost Helper: " + ("AKTIF" if self.helper_ok else "nonaktif (mode aman)"))
 
     def _log(self, msg: str) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -854,7 +854,7 @@ class GameBoosterDaemon:
             return
         if shutil.which("notify-send"):
             subprocess.Popen(
-                ["notify-send", "-a", "Game Booster", "-i", "game-booster", title, body],
+                ["notify-send", "-a", "GameTools", "-i", "game-booster", title, body],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -1222,19 +1222,19 @@ class GameBoosterDaemon:
             self.auto_active = not manual
             self._apply_game_boost(game_pids, procs)
             msg = f"Game Mode AKTIF ({reason})" if reason else "Game Mode AKTIF"
-            self._notify("Game Booster Aktif", msg)
+            self._notify("GameTools Aktif", msg)
         elif target_mode == "coding":
             self.mode = "coding"
             self.auto_active = False
             self._set_power_profile("balanced")
             self._log("Berpindah ke Mode Coding & Server (Balanced)")
-            self._notify("Game Booster", "Mode Coding & Server aktif")
+            self._notify("GameTools", "Mode Coding & Server aktif")
         elif target_mode == "media":
             self.mode = "media"
             self.auto_active = False
             self._set_power_profile("power-saver")
             self._log("Berpindah ke Mode Nonton / Hemat Daya")
-            self._notify("Game Booster", "Mode Nonton (adem & senyap) aktif")
+            self._notify("GameTools", "Mode Nonton (adem & senyap) aktif")
         else:
             self.mode = "idle"
             self.auto_active = False
@@ -1242,7 +1242,7 @@ class GameBoosterDaemon:
             if prev != "idle":
                 self._set_power_profile("balanced")
                 self._log("Kembali ke Mode Balanced (Normal)")
-                self._notify("Game Booster", "Kembali ke Mode Balanced")
+                self._notify("GameTools", "Kembali ke Mode Balanced")
 
     def scan_games_locked(self) -> tuple[int, int]:
         t0 = time.monotonic()
@@ -2018,7 +2018,7 @@ def _gbp_install_daemon_hooks() -> None:
             nb = _sh.which("notify-send")
             if nb:
                 _sp.Popen(
-                    [nb, "-a", "Game Booster", "-t", "3500", title, body],
+                    [nb, "-a", "GameTools", "-t", "3500", title, body],
                     stdout=_sp.DEVNULL,
                     stderr=_sp.DEVNULL,
                 )
@@ -2614,7 +2614,7 @@ def _gbp_install_daemon_hooks() -> None:
             if is_transition and not was:
                 ct = f"{cmin or 'auto'}-{cmax or 'max'}" if cfg.get("cpu_freq_enabled") else "auto"
                 oc_txt = " • MaxBoost ON" if oc == "1" else ""
-                _notify("Game Booster Pro Aktif", f"CPU: {ct} MHz • GPU floor: {gmhz if gmhz > 0 else 'Dinamis'} MHz{oc_txt}.")
+                _notify("GameTools Aktif", f"CPU: {ct} MHz • GPU floor: {gmhz if gmhz > 0 else 'Dinamis'} MHz{oc_txt}.")
 
     def _exit_game(self_obj, is_transition: bool = False) -> None:
         with state_lock:
@@ -2637,7 +2637,7 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["gpu_floor_mhz"] = None
             runtime["oc_cache_ts"] = 0.0
             if is_transition and was:
-                _notify("Game Booster Normal", "CPU, GPU, RAPL, EPB, ananicy & service dikembalikan.")
+                _notify("GameTools Normal", "CPU, GPU, RAPL, EPB, ananicy & service dikembalikan.")
 
     def _thermal_tick(cfg: dict) -> None:
         if not cfg.get("thermal_guard_enabled", True):
