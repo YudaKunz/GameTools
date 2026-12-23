@@ -28,6 +28,7 @@ fi
 
 mkdir -p "${APP_DIR}" "${BIN_DIR}" "${UNIT_DIR}" "${DESKTOP_DIR}"
 install -m 0755 "${SRC_DIR}/daemon.py" "${APP_DIR}/daemon.py"
+install -m 0644 "${SRC_DIR}/gt_i18n.py" "${APP_DIR}/gt_i18n.py"
 install -m 0755 "${SRC_DIR}/ui.py" "${APP_DIR}/ui.py"
 install -m 0755 "${SRC_DIR}/gmctl" "${BIN_DIR}/gmctl"
 ln -sf "${APP_DIR}/ui.py" "${BIN_DIR}/niri-gamemode-ui"
@@ -50,7 +51,7 @@ EOF
 cat > "${DESKTOP_DIR}/niri-gamemode.desktop" <<EOF
 [Desktop Entry]
 Name=Niri GameMode Switcher
-Comment=GameTools & Auto .exe Session Switcher untuk CachyOS Niri
+Comment=GameTools & Auto .exe Session Switcher for CachyOS Niri
 Exec=${BIN_DIR}/niri-gamemode-ui
 Icon=applications-games
 Terminal=false

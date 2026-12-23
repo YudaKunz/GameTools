@@ -1,7 +1,8 @@
 [Desktop Entry]
 Name=GameTools
 GenericName=Game Mode Switcher
-Comment=Auto .exe Game Mode, Hardware Monitor & Optimizer untuk CachyOS Niri
+Comment=Auto .exe Game Mode, Hardware Monitor & Optimizer for CachyOS Niri
+Comment[id]=Auto .exe Game Mode, Hardware Monitor & Optimizer untuk CachyOS Niri
 Exec=/usr/bin/game-booster
 Icon=game-booster
 Terminal=false

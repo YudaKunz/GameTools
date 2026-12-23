@@ -4,6 +4,17 @@ Oleh **Yuda Dev Software** (Pembuat: **Yuda**). Versi terbaru selalu berada di p
 
 <!-- AUTO_CHANGELOG_BODY -->
 
+## v1.4.0 — 2026-12-24 *(dibanding `v1.3.0`)*
+
+### Ringkasan Pembaruan
+- Bilingual EN/ID with OS auto-detect, language switcher, AC/battery & gamemoded live indicators, Pango markup fix, anti-spam sudo & powerprofilesctl guard
+
+### Perubahan dari `v1.3.0` → `v1.4.0`
+**File Baru:** `gt_i18n.py`
+**Diperbarui:** `PKGBUILD`, `daemon.py`, `game-booster-ctl`, `game-booster.desktop`, `game-booster.install`, `helper.py`, `install.sh`, `ui.py`, `windows/build_windows.bat`, `windows/game_booster_win.py`
+
+---
+
 ## v1.3.0 — 2026-12-22 *(dibanding `v1.2.0`)*
 
 ### Ringkasan Pembaruan

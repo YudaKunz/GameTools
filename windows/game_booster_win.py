@@ -1,9 +1,176 @@
-"""GameTools v1.3.0 — Windows 10/11 Native Edition (Auto Hardware Spec Detection)
+"""GameTools v1.4.0 — Windows 10/11 Native Edition (Auto Hardware Spec Detection)
 Copyright (c) 2026 Yuda Dev Software (Pembuat: Yuda)
 Licensed under the MIT License. See LICENSE file.
 """
 
 from __future__ import annotations
+
+# === GT_WIN_I18N_START ===
+import json as _w_json
+import locale as _w_locale
+import os as _w_os
+import re as _w_re
+import time as _w_time
+from pathlib import Path as _WPath
+
+_WIN_LANGS = ("auto", "en", "id")
+_WIN_ID_DICT: dict[str, str] = {
+    "Loading...": "Memuat...",
+    "About & License": "Tentang & Lisensi",
+    "Active game: (none detected)": "Game aktif: (belum terdeteksi)",
+    "Active game: {gt}": "Game aktif: {gt}",
+    "Auto ({lang})": "Otomatis ({lang})",
+    "Auto-Boost automatically when a game (.exe) runs": "Auto-Boost otomatis saat game (.exe) berjalan",
+    "Boost ACTIVE | Games={g} | BG throttled={b} | CPU cap={c}": "Boost AKTIF | Games={g} | BG diredam={b} | CPU cap={c}",
+    "Boost OFF — power plan, CPU/GPU MHz, registry & priorities restored.": "Boost NONAKTIF — power plan, CPU/GPU MHz, registry & prioritas dikembalikan.",
+    "CPU & GPU Settings": "Pengaturan CPU & GPU",
+    "CPU MHz limits restored to dynamic defaults.": "Batas CPU MHz dikembalikan ke dinamis bawaan.",
+    "CPU preset saved: {pm}-{px} MHz": "Preset CPU disimpan: {pm}-{px} MHz",
+    "Copy License Text": "Salin Teks Lisensi",
+    "Cross-OS CPU, GPU, RAM & game priority optimizer (CachyOS Linux & Windows 10/11) with automatic hardware detection, no-gimmick realtime sensors, and automatic rollback.": "Utilitas optimasi CPU, GPU, RAM & prioritas game lintas OS (CachyOS Linux & Windows 10/11) dengan auto-deteksi spesifikasi hardware, sensor realtime tanpa gimmick, dan rollback otomatis.",
+    "Custom (Manual Values)": "Kustom (Angka Sendiri)",
+    "Custom Min / Max (MHz):": "Kustom Min / Max (MHz):",
+    "Detected Hardware: {cpu} ({cmin}-{cmax} MHz) • {gpu}": "Hardware Terdeteksi: {cpu} ({cmin}-{cmax} MHz) • {gpu}",
+    "Detected Specs: {cpu} ({cmin}–{cmax} MHz)": "Spesifikasi Terdeteksi: {cpu} ({cmin}–{cmax} MHz)",
+    "Developer: {dev}  •  Author: {author}  •  {cp}": "Developer: {dev}  •  Pembuat: {author}  •  {cp}",
+    "Disable Boost & Rollback": "Matikan Boost & Rollback",
+    "Driver Automatic (Windows iGPU does not expose MHz lock)": "Otomatis Driver (iGPU Windows tidak buka kunci MHz)",
+    "Dynamic": "Dinamis",
+    "Dynamic ({hmin}-{hmax} MHz • OS Default)": "Dinamis ({hmin}-{hmax} MHz • Default OS)",
+    "Dynamic ({rpn}-{rp0} MHz)": "Dinamis ({rpn}-{rp0} MHz)",
+    "Enable Boost Now": "Aktifkan Boost Sekarang",
+    "Enable Windows Game Mode (AutoGameModeEnabled=1)": "Aktifkan Windows Game Mode (AutoGameModeEnabled=1)",
+    "Enable manual CPU MHz limits during Boost (powercfg)": "Aktifkan batas manual CPU MHz saat Boost (powercfg)",
+    "English": "English",
+    "Found leftover boost state — performing automatic rollback...": "Menemukan state boost sisa sebelumnya — melakukan rollback otomatis...",
+    "GPU clock target saved: {mhz} MHz": "Target clock GPU disimpan: {mhz} MHz",
+    "GPU: {model} (uses High-Perf registry + CPU power control)": "GPU: {model} (pakai High-Perf registry + kontrol daya CPU)",
+    "High Gaming ({p4_lo}-{p4_hi} MHz)": "Tinggi Gaming ({p4_lo}-{p4_hi} MHz)",
+    "High Performance ({p5_lo}-{p5_hi} MHz)": "Performa Tinggi ({p5_lo}-{p5_hi} MHz)",
+    "High Priority for game threads (HIGH_PRIORITY_CLASS)": "Prioritas Tinggi thread game (HIGH_PRIORITY_CLASS)",
+    "Indonesian": "Bahasa Indonesia",
+    "Language / Bahasa:": "Bahasa / Language:",
+    "Low Power Saver ({hmin}-{p2_hi} MHz)": "Rendah Hemat Daya ({hmin}-{p2_hi} MHz)",
+    "Maximum Full ({hmax}-{hmax} MHz)": "Maksimal Penuh ({hmax}-{hmax} MHz)",
+    "Not available": "Tidak tersedia",
+    "Please enter valid MHz numbers.": "Masukkan angka MHz yang valid.",
+    "Status: BOOST ACTIVE": "Status: BOOST AKTIF",
+    "Status: IDLE (Realtime Sensors Active)": "Status: IDLE (Sensor Realtime Aktif)",
+    "Switch to High Performance Power Plan (if available)": "Pindah ke Power Plan High Performance (jika tersedia)",
+    "Temporarily pause WSearch & SysMain during Boost (requires Admin)": "Jeda sementara WSearch & SysMain saat Boost (butuh Admin)",
+    "This file is for Windows 10/11 (Win32 API) only.\nOn CachyOS Linux, run: game-booster": "File ini khusus OS Windows 10/11 (Win32 API).\nDi CachyOS Linux, jalankan perintah: game-booster",
+    "Throttle background apps (browsers/editors -> BelowNormal)": "Redam aplikasi latar (browser/editor -> BelowNormal)",
+    "USER (no Admin)": "USER (tanpa Admin)",
+    "Very Low / Cool ({hmin}-{p1_hi} MHz)": "Sangat Rendah / Dingin ({hmin}-{p1_hi} MHz)",
+    "Yuda Dev Software MIT License text copied to clipboard.": "Teks MIT License Yuda Dev Software disalin ke clipboard.",
+    "of {tot:.2f} GB ({pct:.0f}%)": "dari {tot:.2f} GB ({pct:.0f}%)"
+}
+_WIN_LANG_CACHE: dict[str, object] = {"ts": 0.0, "cfg": "auto", "path": ""}
+
+def _win_cfg_path() -> _WPath:
+    for _name in ("CFG_PATH", "CONFIG_PATH", "CONFIG_FILE"):
+        _obj = globals().get(_name)
+        if _obj:
+            return _WPath(str(_obj))
+    _appdata = _w_os.environ.get("APPDATA", "")
+    if _appdata:
+        return _WPath(_appdata) / "GameTools" / "config.json"
+    return _WPath.home() / ".config" / "game-booster" / "config.json"
+
+def _win_tok_lang(_raw: str) -> str | None:
+    _s = (_raw or "").strip()
+    if not _s:
+        return None
+    _first = _s.split(":")[0].strip()
+    if not _first or _first.upper() in ("C", "POSIX", "C.UTF-8"):
+        return None
+    _c = _w_re.split(r"[_\-.@]", _first)[0].lower()
+    return "id" if _c in ("id", "in") else "en"
+
+def _win_detect_lang() -> str:
+    _env = _w_os.environ.get("GAMETOOLS_LANG", "").strip().lower()
+    if _env in ("en", "id"):
+        return _env
+    if _w_os.name == "nt":
+        try:
+            import ctypes as _w_ct
+            _langid = int(_w_ct.windll.kernel32.GetUserDefaultUILanguage())
+            if (_langid & 0x3FF) == 0x21:
+                return "id"
+            return "en"
+        except Exception:
+            pass
+    for _k in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        _r = _win_tok_lang(_w_os.environ.get(_k, ""))
+        if _r is not None:
+            return _r
+    try:
+        _loc = _w_locale.getlocale()[0]
+        if _loc:
+            _r = _win_tok_lang(_loc)
+            if _r is not None:
+                return _r
+    except Exception:
+        pass
+    return "en"
+
+def _win_get_cfg_lang() -> str:
+    _env = _w_os.environ.get("GAMETOOLS_LANG", "").strip().lower()
+    if _env in _WIN_LANGS:
+        return _env
+    _now = _w_time.monotonic()
+    _cp = _win_cfg_path()
+    _ps = str(_cp)
+    if _WIN_LANG_CACHE["path"] == _ps and (_now - float(_WIN_LANG_CACHE["ts"])) < 1.0:
+        return str(_WIN_LANG_CACHE["cfg"])
+    _val = "auto"
+    try:
+        if _cp.is_file():
+            _d = _w_json.loads(_cp.read_text(encoding="utf-8"))
+            if isinstance(_d, dict):
+                _c = str(_d.get("language", "auto")).strip().lower()
+                if _c in _WIN_LANGS:
+                    _val = _c
+    except Exception:
+        pass
+    _WIN_LANG_CACHE.update({"ts": _now, "cfg": _val, "path": _ps})
+    return _val
+
+def _win_get_lang() -> str:
+    _c = _win_get_cfg_lang()
+    return _c if _c in ("en", "id") else _win_detect_lang()
+
+def _win_set_cfg_lang(_code: str) -> None:
+    _c = str(_code or "auto").strip().lower()
+    if _c not in _WIN_LANGS:
+        return
+    _cp = _win_cfg_path()
+    _cp.parent.mkdir(parents=True, exist_ok=True)
+    _d: dict[str, object] = {}
+    try:
+        if _cp.is_file():
+            _ld = _w_json.loads(_cp.read_text(encoding="utf-8"))
+            if isinstance(_ld, dict):
+                _d = _ld
+    except Exception:
+        _d = {}
+    _d["language"] = _c
+    _cp.write_text(_w_json.dumps(_d, indent=2, ensure_ascii=False), encoding="utf-8")
+    _WIN_LANG_CACHE.update({"ts": 0.0, "cfg": _c, "path": str(_cp)})
+
+def _tr(_text: str) -> str:
+    if _win_get_lang() == "id":
+        return _WIN_ID_DICT.get(_text, _text)
+    return _text
+
+def _trf(_text: str, **_kw: object) -> str:
+    _tpl = _tr(_text)
+    try:
+        return _tpl.format(**_kw)
+    except Exception:
+        return _text.format(**_kw)
+# === GT_WIN_I18N_END ===
+
 
 import ctypes
 import json
@@ -20,39 +187,18 @@ from tkinter import messagebox, ttk
 
 if sys.platform != "win32":
     raise SystemExit(
-        "File ini khusus OS Windows 10/11 (Win32 API).\n"
-        "Di CachyOS Linux, jalankan perintah: game-booster"
+        _tr("This file is for Windows 10/11 (Win32 API) only.\nOn CachyOS Linux, run: game-booster")
     )
 
 import winreg
 
 APP_NAME = "GameTools"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 APP_DEV = "Yuda Dev Software"
 APP_AUTHOR = "Yuda"
 APP_COPYRIGHT = "© 2026 Yuda Dev Software"
 
-LICENSE_TEXT = """MIT License
-
-Copyright (c) 2026 Yuda Dev Software (Pembuat: Yuda)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE."""
+LICENSE_TEXT = "MIT License\n\nCopyright (c) 2026 Yuda Dev Software (Author: Yuda)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -334,14 +480,14 @@ def build_dynamic_cpu_presets(hmin: int, hmax: int) -> list[tuple[str, int | Non
     p5_lo = _snap_win_mhz(hmin + round(span * 0.65), hmin, hmax)
     p5_hi = _snap_win_mhz(hmin + round(span * 0.95), hmin, hmax)
     return [
-        (f"Dinamis ({hmin}-{hmax} MHz • Default OS)", 0, 0),
-        (f"Sangat Rendah / Dingin ({hmin}-{p1_hi} MHz)", hmin, p1_hi),
-        (f"Rendah Hemat Daya ({hmin}-{p2_hi} MHz)", hmin, p2_hi),
+        (_trf("Dynamic ({hmin}-{hmax} MHz • OS Default)", hmin=hmin, hmax=hmax), 0, 0),
+        (_trf("Very Low / Cool ({hmin}-{p1_hi} MHz)", hmin=hmin, p1_hi=p1_hi), hmin, p1_hi),
+        (_trf("Low Power Saver ({hmin}-{p2_hi} MHz)", hmin=hmin, p2_hi=p2_hi), hmin, p2_hi),
         (f"Seimbang ({p3_lo}-{p3_hi} MHz)", p3_lo, p3_hi),
-        (f"Tinggi Gaming ({p4_lo}-{p4_hi} MHz)", p4_lo, p4_hi),
-        (f"Performa Tinggi ({p5_lo}-{p5_hi} MHz)", p5_lo, p5_hi),
-        (f"Maksimal Penuh ({hmax}-{hmax} MHz)", hmax, hmax),
-        ("Kustom (Angka Sendiri)", None, None),
+        (_trf("High Gaming ({p4_lo}-{p4_hi} MHz)", p4_lo=p4_lo, p4_hi=p4_hi), p4_lo, p4_hi),
+        (_trf("High Performance ({p5_lo}-{p5_hi} MHz)", p5_lo=p5_lo, p5_hi=p5_hi), p5_lo, p5_hi),
+        (_trf("Maximum Full ({hmax}-{hmax} MHz)", hmax=hmax), hmax, hmax),
+        (_tr("Custom (Manual Values)"), None, None),
     ]
 
 
@@ -491,7 +637,7 @@ class GpuSensorThread(threading.Thread):
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.pct: float | None = None
-        self.source = "Memuat..."
+        self.source = _tr("Loading...")
         self._proc: subprocess.Popen | None = None
 
     def stop(self) -> None:
@@ -560,11 +706,11 @@ class GpuSensorThread(threading.Thread):
                 except ValueError:
                     with self.lock:
                         self.pct = None
-                        self.source = "Tidak tersedia"
+                        self.source = _tr("Not available")
             else:
                 with self.lock:
                     self.pct = None
-                    self.source = "Tidak tersedia"
+                    self.source = _tr("Not available")
             self.stop_event.wait(4.0)
 
 
@@ -580,7 +726,7 @@ class BoostEngine:
 
     def recover_if_dirty(self) -> None:
         if STATE_FILE.is_file():
-            self.log("Menemukan state boost sisa sebelumnya — melakukan rollback otomatis...")
+            self.log(_tr("Found leftover boost state — performing automatic rollback..."))
             self.revert()
 
     def apply(self, cfg: dict, games: list[dict], bgs: list[dict]) -> None:
@@ -676,8 +822,7 @@ class BoostEngine:
             self.active = True
             if not was_active:
                 self.log(
-                    f"Boost AKTIF | Games={len(games)} | BG diredam={len(bgs)} | "
-                    f"CPU cap={'ON' if cfg.get('cpu_freq_enabled') else 'AUTO'}"
+                    _trf("Boost ACTIVE | Games={g} | BG throttled={b} | CPU cap={c}", g=len(games), b=len(bgs), c=("ON" if cfg.get("cpu_freq_enabled") else "AUTO"))
                 )
 
     def revert(self) -> None:
@@ -731,7 +876,7 @@ class BoostEngine:
 
             STATE_FILE.unlink(missing_ok=True)
             self.active = False
-            self.log("Boost NONAKTIF — power plan, CPU/GPU MHz, registry & prioritas dikembalikan.")
+            self.log(_tr("Boost OFF — power plan, CPU/GPU MHz, registry & priorities restored."))
 
 
 class GameBoosterWinApp:
@@ -750,7 +895,7 @@ class GameBoosterWinApp:
             "ram_tot": 0.0,
             "ram_pct": 0.0,
             "gpu_pct": None,
-            "gpu_src": "Memuat...",
+            "gpu_src": _tr("Loading..."),
             "scheme": "-",
             "games": [],
             "bgs": [],
@@ -805,7 +950,7 @@ class GameBoosterWinApp:
             fg="#ffffff",
             font=("Segoe UI", 12, "bold"),
         ).pack(side="left")
-        priv = "ADMIN" if self.engine.admin else "USER (tanpa Admin)"
+        priv = "ADMIN" if self.engine.admin else _tr("USER (no Admin)")
         tk.Label(
             hdr,
             text=f"by {APP_DEV}  •  {priv}",
@@ -834,18 +979,18 @@ class GameBoosterWinApp:
         ctrl.pack(fill="x", pady=(0, 8))
         self.lbl_mode = tk.Label(
             ctrl,
-            text="Status: IDLE (Sensor Realtime Aktif)",
+            text=_tr("Status: IDLE (Realtime Sensors Active)"),
             bg="#1a2130",
             fg="#9cb0cc",
             font=("Segoe UI", 10, "bold"),
         )
         self.lbl_mode.pack(side="left")
-        self.btn_toggle = ttk.Button(ctrl, text="Aktifkan Boost Sekarang", style="Accent.TButton", command=self._toggle_manual)
+        self.btn_toggle = ttk.Button(ctrl, text=_tr("Enable Boost Now"), style="Accent.TButton", command=self._toggle_manual)
         self.btn_toggle.pack(side="right")
 
         self.lbl_game = tk.Label(
             t_dash,
-            text="Game aktif: (belum terdeteksi)",
+            text=_tr("Active game: (none detected)"),
             bg="#11151d",
             fg="#d0d9e8",
             anchor="w",
@@ -856,11 +1001,11 @@ class GameBoosterWinApp:
         gpu_hw_note = (
             f"GPU: {self.hw['gpu_model']} ({self.hw['gpu_rpn']}-{self.hw['gpu_rp0']} MHz via nvidia-smi)"
             if self.hw["gpu_lock_supported"]
-            else f"GPU: {self.hw['gpu_model']} (pakai High-Perf registry + kontrol daya CPU)"
+            else _trf("GPU: {model} (uses High-Perf registry + CPU power control)", model=self.hw["gpu_model"])
         )
         self.lbl_note = tk.Label(
             t_dash,
-            text=f"Hardware Terdeteksi: {self.hw['cpu_model']} ({self.hw['cpu_hw_min']}-{self.hw['cpu_hw_max']} MHz) • {gpu_hw_note}",
+            text=_trf("Detected Hardware: {cpu} ({cmin}-{cmax} MHz) • {gpu}", cpu=self.hw["cpu_model"], cmin=self.hw["cpu_hw_min"], cmax=self.hw["cpu_hw_max"], gpu=gpu_hw_note),
             bg="#11151d",
             fg="#7f91ad",
             anchor="w",
@@ -884,13 +1029,13 @@ class GameBoosterWinApp:
 
         # ---- Tab 2: Pengaturan ----
         t_cfg = ttk.Frame(nb, padding=12)
-        nb.add(t_cfg, text="Pengaturan CPU & GPU")
+        nb.add(t_cfg, text=_tr("CPU & GPU Settings"))
 
         hw_banner = tk.Frame(t_cfg, bg="#162033", padx=10, pady=7)
         hw_banner.pack(fill="x", pady=(0, 8))
         tk.Label(
             hw_banner,
-            text=f"Spesifikasi Terdeteksi: {self.hw['cpu_model']} ({self.hw['cpu_hw_min']}–{self.hw['cpu_hw_max']} MHz)",
+            text=_trf("Detected Specs: {cpu} ({cmin}–{cmax} MHz)", cpu=self.hw["cpu_model"], cmin=self.hw["cpu_hw_min"], cmax=self.hw["cpu_hw_max"]),
             bg="#162033",
             fg="#9ec1ff",
             font=("Segoe UI", 8, "bold"),
@@ -912,8 +1057,8 @@ class GameBoosterWinApp:
         self.var_gpureg = tk.BooleanVar(value=self.cfg["gpu_high_perf_registry"])
         self.var_svc = tk.BooleanVar(value=self.cfg["pause_admin_services"])
 
-        ttk.Checkbutton(t_cfg, text="Auto-Boost otomatis saat game (.exe) berjalan", variable=self.var_auto, command=self._save_ui_cfg).pack(anchor="w", pady=2)
-        ttk.Checkbutton(t_cfg, text="Aktifkan batas manual CPU MHz saat Boost (powercfg)", variable=self.var_cpu_en, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("Auto-Boost automatically when a game (.exe) runs"), variable=self.var_auto, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("Enable manual CPU MHz limits during Boost (powercfg)"), variable=self.var_cpu_en, command=self._save_ui_cfg).pack(anchor="w", pady=2)
 
         frow = tk.Frame(t_cfg, bg="#1a2130", padx=10, pady=8)
         frow.pack(fill="x", pady=6)
@@ -933,7 +1078,7 @@ class GameBoosterWinApp:
         self.cmb_preset.bind("<<ComboboxSelected>>", self._on_preset_change)
 
         hwmin, hwmax = self.hw["cpu_hw_min"], self.hw["cpu_hw_max"]
-        tk.Label(frow, text="Kustom Min / Max (MHz):", bg="#1a2130", fg="#e6edf3").grid(row=1, column=0, sticky="w", pady=(8, 0), padx=(0, 8))
+        tk.Label(frow, text=_tr("Custom Min / Max (MHz):"), bg="#1a2130", fg="#e6edf3").grid(row=1, column=0, sticky="w", pady=(8, 0), padx=(0, 8))
         self.var_cmin = tk.StringVar(value=str(self.cfg["cpu_min_mhz"] or hwmin))
         self.var_cmax = tk.StringVar(value=str(self.cfg["cpu_max_mhz"] or hwmax))
         ttk.Spinbox(frow, from_=hwmin, to=hwmax, increment=100, textvariable=self.var_cmin, width=7).grid(row=1, column=1, pady=(8, 0))
@@ -946,39 +1091,38 @@ class GameBoosterWinApp:
         tk.Label(frow, text="Target Clock GPU:", bg="#1a2130", fg="#e6edf3").grid(row=2, column=0, sticky="w", pady=(8, 0), padx=(0, 8))
         if self.hw["gpu_lock_supported"]:
             glabels = [
-                f"Dinamis ({self.hw['gpu_rpn']}-{self.hw['gpu_rp0']} MHz)" if m == 0 else f"{m} MHz"
+                _trf("Dynamic ({rpn}-{rp0} MHz)", rpn=self.hw["gpu_rpn"], rp0=self.hw["gpu_rp0"]) if m == 0 else f"{m} MHz"
                 for m in self.hw["gpu_steps"]
             ]
         else:
-            glabels = ["Otomatis Driver (iGPU Windows tidak buka kunci MHz)"]
+            glabels = [_tr("Driver Automatic (Windows iGPU does not expose MHz lock)")]
         self.cmb_gpu = ttk.Combobox(frow, values=glabels, state="readonly" if self.hw["gpu_lock_supported"] else "disabled", width=38)
         self.cmb_gpu.grid(row=2, column=1, columnspan=5, sticky="w", pady=(8, 0))
         cur_gm = int(self.cfg.get("gpu_clock_lock_mhz", 0) or 0)
         self.cmb_gpu.current(self.hw["gpu_steps"].index(cur_gm) if cur_gm in self.hw["gpu_steps"] else 0)
         self.cmb_gpu.bind("<<ComboboxSelected>>", self._on_gpu_clock_change)
 
-        ttk.Checkbutton(t_cfg, text="Pindah ke Power Plan High Performance (jika tersedia)", variable=self.var_hp, command=self._save_ui_cfg).pack(anchor="w", pady=2)
-        ttk.Checkbutton(t_cfg, text="Prioritas Tinggi thread game (HIGH_PRIORITY_CLASS)", variable=self.var_prio, command=self._save_ui_cfg).pack(anchor="w", pady=2)
-        ttk.Checkbutton(t_cfg, text="Redam aplikasi latar (browser/editor -> BelowNormal)", variable=self.var_bg, command=self._save_ui_cfg).pack(anchor="w", pady=2)
-        ttk.Checkbutton(t_cfg, text="Aktifkan Windows Game Mode (AutoGameModeEnabled=1)", variable=self.var_gm, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("Switch to High Performance Power Plan (if available)"), variable=self.var_hp, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("High Priority for game threads (HIGH_PRIORITY_CLASS)"), variable=self.var_prio, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("Throttle background apps (browsers/editors -> BelowNormal)"), variable=self.var_bg, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("Enable Windows Game Mode (AutoGameModeEnabled=1)"), variable=self.var_gm, command=self._save_ui_cfg).pack(anchor="w", pady=2)
         ttk.Checkbutton(t_cfg, text="Preferensi GPU High Performance di registry per-.exe game", variable=self.var_gpureg, command=self._save_ui_cfg).pack(anchor="w", pady=2)
-        ttk.Checkbutton(t_cfg, text="Jeda sementara WSearch & SysMain saat Boost (butuh Admin)", variable=self.var_svc, command=self._save_ui_cfg).pack(anchor="w", pady=2)
+        ttk.Checkbutton(t_cfg, text=_tr("Temporarily pause WSearch & SysMain during Boost (requires Admin)"), variable=self.var_svc, command=self._save_ui_cfg).pack(anchor="w", pady=2)
 
         # ---- Tab 3: Tentang & Lisensi ----
         t_ab = ttk.Frame(nb, padding=12)
-        nb.add(t_ab, text="Tentang & Lisensi")
+        nb.add(t_ab, text=_tr("About & License"))
         tk.Label(t_ab, text=f"{APP_NAME} v{APP_VERSION}", bg="#11151d", fg="#ffffff", font=("Segoe UI", 14, "bold")).pack(anchor="w")
         tk.Label(
             t_ab,
-            text=f"Developer: {APP_DEV}  •  Pembuat: {APP_AUTHOR}  •  {APP_COPYRIGHT}",
+            text=_trf("Developer: {dev}  •  Author: {author}  •  {cp}", dev=APP_DEV, author=APP_AUTHOR, cp=APP_COPYRIGHT),
             bg="#11151d",
             fg="#7da6f7",
             font=("Segoe UI", 9, "bold"),
         ).pack(anchor="w", pady=(2, 6))
         tk.Label(
             t_ab,
-            text="Utilitas optimasi CPU, GPU, RAM & prioritas game lintas OS (CachyOS Linux & Windows 10/11) "
-                 "dengan auto-deteksi spesifikasi hardware, sensor realtime tanpa gimmick, dan rollback otomatis.",
+            text=_tr("Cross-OS CPU, GPU, RAM & game priority optimizer (CachyOS Linux & Windows 10/11) with automatic hardware detection, no-gimmick realtime sensors, and automatic rollback."),
             bg="#11151d",
             fg="#c7d3e6",
             wraplength=630,
@@ -990,7 +1134,60 @@ class GameBoosterWinApp:
         tv.configure(state="disabled")
         tv.pack(fill="both", expand=True, pady=(0, 8))
 
-        ttk.Button(t_ab, text="Salin Teks Lisensi", style="Accent.TButton", command=self._copy_license).pack(anchor="e")
+        ttk.Button(t_ab, text=_tr("Copy License Text"), style="Accent.TButton", command=self._copy_license).pack(anchor="e")
+
+
+        _gt_lrow = ttk.Frame(t_ab)
+
+        _gt_lrow.pack(anchor="w", pady=(10, 0))
+
+        ttk.Label(_gt_lrow, text=_tr("Language / Bahasa:")).pack(side="left", padx=(0, 8))
+
+        _gt_sys_l = _tr("Indonesian") if _win_detect_lang() == "id" else _tr("English")
+
+        _gt_codes = ("auto", "en", "id")
+
+        _gt_labels = [_trf("Auto ({lang})", lang=_gt_sys_l), "English", "Bahasa Indonesia"]
+
+        _gt_lvar = tk.StringVar()
+
+        gt_win_lang_cb = ttk.Combobox(_gt_lrow, textvariable=_gt_lvar, values=_gt_labels, state="readonly", width=22)
+
+        _gt_cur = _win_get_cfg_lang()
+
+        gt_win_lang_cb.current(_gt_codes.index(_gt_cur) if _gt_cur in _gt_codes else 0)
+
+        gt_win_lang_cb.pack(side="left")
+
+        def _gt_on_win_lang(_evt=None):
+
+            _i = gt_win_lang_cb.current()
+
+            if 0 <= _i < len(_gt_codes) and _gt_codes[_i] != _win_get_cfg_lang():
+
+                _win_set_cfg_lang(_gt_codes[_i])
+
+                if hasattr(self, "cfg") and isinstance(self.cfg, dict):
+
+                    self.cfg["language"] = _gt_codes[_i]
+
+                import subprocess as _ws_p
+
+                _args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, *sys.argv]
+
+                try:
+
+                    _ws_p.Popen(_args)
+
+                except Exception:
+
+                    pass
+
+                if hasattr(self, "root"):
+
+                    self.root.destroy()
+
+        gt_win_lang_cb.bind("<<ComboboxSelected>>", _gt_on_win_lang)
 
     def _make_card(self, parent: tk.Frame, col: int, title: str) -> tuple[ttk.Label, ttk.Label]:
         f = ttk.Frame(parent, style="Card.TFrame", padding=12)
@@ -1020,7 +1217,7 @@ class GameBoosterWinApp:
         if 0 <= idx < len(self.hw["gpu_steps"]):
             self.cfg["gpu_clock_lock_mhz"] = self.hw["gpu_steps"][idx]
             save_cfg(self.cfg)
-            self.add_log(f"Target clock GPU disimpan: {self.cfg['gpu_clock_lock_mhz'] or 'Dinamis'} MHz")
+            self.add_log(_trf("GPU clock target saved: {mhz} MHz", mhz=(self.cfg["gpu_clock_lock_mhz"] or _tr("Dynamic"))))
             if self.engine.active:
                 games, bgs = list_target_procs()
                 threading.Thread(target=self.engine.apply, args=(dict(self.cfg), games, bgs), daemon=True).start()
@@ -1041,14 +1238,14 @@ class GameBoosterWinApp:
         self.cfg["cpu_freq_enabled"] = True
         self.var_cpu_en.set(True)
         save_cfg(self.cfg)
-        self.add_log(f"Preset CPU disimpan: {pm}-{px} MHz")
+        self.add_log(_trf("CPU preset saved: {pm}-{px} MHz", pm=pm, px=px))
 
     def _apply_custom_cpu(self) -> None:
         try:
             mn = int(self.var_cmin.get())
             mx = int(self.var_cmax.get())
         except ValueError:
-            messagebox.showerror("Input Salah", "Masukkan angka MHz yang valid.")
+            messagebox.showerror("Input Salah", _tr("Please enter valid MHz numbers."))
             return
         hwmin, hwmax = self.hw["cpu_hw_min"], self.hw["cpu_hw_max"]
         mn = max(hwmin, min(mn, hwmax))
@@ -1070,7 +1267,7 @@ class GameBoosterWinApp:
         self.var_cpu_en.set(False)
         self.cmb_preset.current(0)
         save_cfg(self.cfg)
-        self.add_log("Batas CPU MHz dikembalikan ke dinamis bawaan.")
+        self.add_log(_tr("CPU MHz limits restored to dynamic defaults."))
         if self.engine.active:
             games, bgs = list_target_procs()
             threading.Thread(target=self.engine.apply, args=(dict(self.cfg), games, bgs), daemon=True).start()
@@ -1086,7 +1283,7 @@ class GameBoosterWinApp:
     def _copy_license(self) -> None:
         self.root.clipboard_clear()
         self.root.clipboard_append(LICENSE_TEXT)
-        self.add_log("Teks MIT License Yuda Dev Software disalin ke clipboard.")
+        self.add_log(_tr("Yuda Dev Software MIT License text copied to clipboard."))
 
     def _poll_loop(self) -> None:
         self.engine.recover_if_dirty()
@@ -1137,7 +1334,7 @@ class GameBoosterWinApp:
         self.lbl_cpu[0].configure(text=f"{s['cpu_pct']:.1f}%")
         self.lbl_cpu[1].configure(text=f"{s['cpu_cur']}/{s['cpu_lim']}/{s['cpu_max']} MHz")
         self.lbl_ram[0].configure(text=f"{s['ram_used']:.2f} GB")
-        self.lbl_ram[1].configure(text=f"dari {s['ram_tot']:.2f} GB ({s['ram_pct']:.0f}%)")
+        self.lbl_ram[1].configure(text=_trf("of {tot:.2f} GB ({pct:.0f}%)", tot=s["ram_tot"], pct=s["ram_pct"]))
         if s["gpu_pct"] is None:
             self.lbl_gpu[0].configure(text="N/A")
         else:
@@ -1145,17 +1342,17 @@ class GameBoosterWinApp:
         self.lbl_gpu[1].configure(text=s["gpu_src"])
 
         if self.engine.active:
-            self.lbl_mode.configure(text="Status: BOOST AKTIF", fg="#5de39c")
-            self.btn_toggle.configure(text="Matikan Boost & Rollback")
+            self.lbl_mode.configure(text=_tr("Status: BOOST ACTIVE"), fg="#5de39c")
+            self.btn_toggle.configure(text=_tr("Disable Boost & Rollback"))
         else:
-            self.lbl_mode.configure(text="Status: IDLE (Sensor Realtime Aktif)", fg="#9cb0cc")
-            self.btn_toggle.configure(text="Aktifkan Boost Sekarang")
+            self.lbl_mode.configure(text=_tr("Status: IDLE (Realtime Sensors Active)"), fg="#9cb0cc")
+            self.btn_toggle.configure(text=_tr("Enable Boost Now"))
 
         if s["games"]:
             gt = ", ".join(f"{g['exe']} ({g['pid']}, {PRIORITY_LABELS.get(g['prio'], '?')})" for g in s["games"][:3])
-            self.lbl_game.configure(text=f"Game aktif: {gt}")
+            self.lbl_game.configure(text=_trf("Active game: {gt}", gt=gt))
         else:
-            self.lbl_game.configure(text="Game aktif: (belum terdeteksi)")
+            self.lbl_game.configure(text=_tr("Active game: (none detected)"))
 
         self.txt_log.configure(state="normal")
         self.txt_log.delete("1.0", "end")

@@ -1,5 +1,28 @@
 #!/usr/bin/env python3
-"""CLI ringan untuk mengontrol GameTools di CachyOS Niri."""
+"""Lightweight CLI to control GameTools on CachyOS Niri."""
+
+try:
+    import gt_i18n as _i18n
+except ImportError:
+    import os as _gt_os, sys as _gt_sys
+    for _gt_p in ("/usr/lib/game-booster", _gt_os.path.dirname(_gt_os.path.abspath(__file__))):
+        if _gt_p not in _gt_sys.path:
+            _gt_sys.path.insert(0, _gt_p)
+    try:
+        import gt_i18n as _i18n
+    except ImportError:
+        class _GtFallbackI18n:
+            SUPPORTED_LANGS = ("auto", "en", "id")
+            detect_system_lang = staticmethod(lambda: "en")
+            get_configured_lang = staticmethod(lambda: "auto")
+            get_lang = staticmethod(lambda: "en")
+            set_configured_lang = staticmethod(lambda c: c)
+            tr = staticmethod(lambda s: s)
+            trf = staticmethod(lambda s, **kw: s.format(**kw))
+        _i18n = _GtFallbackI18n()
+_tr = _i18n.tr
+_trf = _i18n.trf
+
 
 import json
 import os
@@ -35,11 +58,11 @@ def send(payload: dict) -> dict:
 def integrate_niri() -> None:
     cfg = Path.home() / ".config" / "niri" / "config.kdl"
     if not cfg.exists():
-        print(f"File {cfg} tidak ditemukan — integrasi Niri dilewati.")
+        print(_trf("File {cfg} not found — Niri integration skipped.", cfg=cfg))
         return
     txt = cfg.read_text(encoding="utf-8", errors="ignore")
     if "id.yuda.GameBooster" in txt:
-        print("Window rule GameTools sudah ada di ~/.config/niri/config.kdl.")
+        print(_tr("GameTools window rule already exists in ~/.config/niri/config.kdl."))
     else:
         bak = cfg.with_name("config.kdl.bak.gamebooster")
         bak.write_text(txt, encoding="utf-8")
@@ -57,15 +80,15 @@ def integrate_niri() -> None:
             rc = subprocess.run(["niri", "validate"], capture_output=True, text=True, check=False)
             if rc.returncode != 0:
                 cfg.write_text(bak.read_text(encoding="utf-8"), encoding="utf-8")
-                print("Validasi Niri gagal; config dikembalikan dari backup.")
+                print(_tr("Niri validation failed; config restored from backup."))
                 if rc.stderr.strip():
                     print(rc.stderr.strip())
             else:
                 subprocess.run(["niri", "msg", "action", "load-config-file"], check=False)
-                print(f"Window rule GameTools ditambahkan & Niri di-reload (backup: {bak.name}).")
+                print(_trf("GameTools window rule added & Niri reloaded (backup: {name}).", name=bak.name))
         else:
-            print(f"Window rule ditambahkan (backup: {bak.name}).")
-    print("\nOpsional — masukkan 2 baris ini ke blok binds { ... } Niri/iNiR:")
+            print(_trf("Window rule added (backup: {name}).", name=bak.name))
+    print(_tr("\nOptional — add these 2 lines inside Niri/iNiR binds { ... } block:"))
     print('    Mod+G { spawn "/usr/bin/game-booster-ctl" "toggle"; }')
     print('    Mod+Shift+G { spawn "/usr/bin/game-booster"; }')
 
@@ -83,22 +106,33 @@ def main() -> None:
         print(f"Mode sekarang: {res.get('mode', '?').upper()}")
     elif cmd in ("game", "on"):
         res = send({"cmd": "set_mode", "mode": "game", "manual": True})
-        print("Game Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+        print("Game Mode:", _tr("ACTIVE") if res.get("ok") else res.get("error"))
     elif cmd in ("idle", "balanced", "off"):
         res = send({"cmd": "set_mode", "mode": "idle", "manual": True})
-        print("Balanced Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+        print("Balanced Mode:", _tr("ACTIVE") if res.get("ok") else res.get("error"))
     elif cmd == "coding":
         res = send({"cmd": "set_mode", "mode": "coding", "manual": True})
-        print("Coding Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+        print("Coding Mode:", _tr("ACTIVE") if res.get("ok") else res.get("error"))
     elif cmd == "media":
         res = send({"cmd": "set_mode", "mode": "media", "manual": True})
-        print("Media Mode:", "AKTIF" if res.get("ok") else res.get("error"))
+        print("Media Mode:", _tr("ACTIVE") if res.get("ok") else res.get("error"))
     elif cmd == "scan":
         res = send({"cmd": "scan_games"})
-        print(f"Scan selesai: +{res.get('added', 0)} game baru (total {res.get('total', 0)})")
+        print(_trf("Scan complete: +{added} new game(s) (total {total})", added=res.get("added", 0), total=res.get("total", 0)))
+    elif cmd == "lang":
+        if len(sys.argv) >= 3:
+            _cand = sys.argv[2].strip().lower()
+            if _cand not in _i18n.SUPPORTED_LANGS:
+                print(_tr("Invalid language. Use: auto | en | id"))
+                return 1
+            _i18n.set_configured_lang(_cand)
+            print(_trf("Language saved: {code} (effective: {eff}, system: {sys_lang})", code=_cand, eff=_i18n.get_lang(), sys_lang=_i18n.detect_system_lang()))
+        else:
+            print(_trf("Language: configured={cfg}, effective={eff}, system={sys_lang}", cfg=_i18n.get_configured_lang(), eff=_i18n.get_lang(), sys_lang=_i18n.detect_system_lang()))
+        return 0
     elif cmd == "rollback":
         send({"cmd": "rollback"})
-        print("Rollback selesai.")
+        print(_tr("Rollback complete."))
     elif cmd == "json":
         print(json.dumps(send({"cmd": "status"}), ensure_ascii=False))
     elif cmd == "status":
@@ -115,7 +149,7 @@ def main() -> None:
             f"GPU: {m['gpu_pct']}% ({m['gpu_cur_mhz']}/{m['gpu_max_mhz']}MHz)"
         )
     else:
-        print("Pakai: game-booster-ctl [status|json|gui|toggle|game|idle|coding|media|scan|rollback|integrate-niri]")
+        print(_tr("Usage: game-booster-ctl [status|json|gui|toggle|game|idle|coding|media|scan|rollback|integrate-niri|lang [auto|en|id]]"))
 
 
 if __name__ == "__main__":

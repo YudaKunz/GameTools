@@ -5,6 +5,36 @@ GameTools UI — Native GTK4 + Libadwaita + Cairo untuk CachyOS Linux (Niri Wayl
 
 from __future__ import annotations
 
+try:
+    import gt_i18n as _i18n
+except ImportError:
+    import os as _gt_os, sys as _gt_sys
+    for _gt_p in ("/usr/lib/game-booster", _gt_os.path.dirname(_gt_os.path.abspath(__file__))):
+        if _gt_p not in _gt_sys.path:
+            _gt_sys.path.insert(0, _gt_p)
+    try:
+        import gt_i18n as _i18n
+    except ImportError:
+        class _GtFallbackI18n:
+            SUPPORTED_LANGS = ("auto", "en", "id")
+            detect_system_lang = staticmethod(lambda: "en")
+            get_configured_lang = staticmethod(lambda: "auto")
+            get_lang = staticmethod(lambda: "en")
+            set_configured_lang = staticmethod(lambda c: c)
+            tr = staticmethod(lambda s: s)
+            trf = staticmethod(lambda s, **kw: s.format(**kw))
+        _i18n = _GtFallbackI18n()
+_tr = _i18n.tr
+_trf = _i18n.trf
+
+import re as _gt_re_amp
+
+def _gt_esc_amp(_s):
+    if not isinstance(_s, str) or "&" not in _s:
+        return _s
+    return _gt_re_amp.sub(r"&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)", "&amp;", _s)
+
+
 import json
 import math
 import os
@@ -164,7 +194,7 @@ headerbar {
 
 def ipc_call(payload: dict[str, Any], timeout: float = 2.5) -> dict[str, Any]:
     if not SOCKET_PATH.exists():
-        return {"ok": False, "error": "Daemon belum berjalan"}
+        return {"ok": False, "error": _tr("Daemon is not running")}
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
@@ -244,7 +274,7 @@ def _gb_pro_attach_ui(group) -> None:
             return {"ok": False, "error": str(exc)}
 
     def _safe_row(title: str, subtitle: str) -> Adw.ActionRow:
-        r = Adw.ActionRow(title=title, subtitle=subtitle)
+        r = Adw.ActionRow(title=_gt_esc_amp(title), subtitle=_gt_esc_amp(subtitle))
         if hasattr(r, "set_use_markup"):
             r.set_use_markup(False)
         return r
@@ -259,7 +289,7 @@ def _gb_pro_attach_ui(group) -> None:
 
     def _build_dynamic_cpu_presets(hmin: int, hmax: int, avail: list[int]) -> list[tuple[str, int | None, int | None]]:
         if hmin <= 0 or hmax < hmin:
-            return [("Tidak Didukung Hardware Ini", None, None)]
+            return [(_tr("Not Supported on This Hardware"), None, None)]
         span = hmax - hmin
         p1_hi = _snap_mhz(hmin + round(span * 0.20), hmin, hmax, avail)
         p2_hi = _snap_mhz(hmin + round(span * 0.40), hmin, hmax, avail)
@@ -270,14 +300,14 @@ def _gb_pro_attach_ui(group) -> None:
         p5_lo = _snap_mhz(hmin + round(span * 0.65), hmin, hmax, avail)
         p5_hi = _snap_mhz(hmin + round(span * 0.95), hmin, hmax, avail)
         return [
-            (f"Dinamis ({hmin}-{hmax} MHz • Default)", 0, 0),
-            (f"Sangat Rendah / Dingin ({hmin}-{p1_hi} MHz)", hmin, p1_hi),
-            (f"Rendah Hemat Daya ({hmin}-{p2_hi} MHz)", hmin, p2_hi),
-            (f"Seimbang • GPU Lega ({p3_lo}-{p3_hi} MHz)", p3_lo, p3_hi),
-            (f"Tinggi Gaming ({p4_lo}-{p4_hi} MHz)", p4_lo, p4_hi),
-            (f"Performa Tinggi ({p5_lo}-{p5_hi} MHz)", p5_lo, p5_hi),
-            (f"Maksimal Penuh ({hmax}-{hmax} MHz)", hmax, hmax),
-            ("Kustom (Angka Sendiri)", None, None),
+            (_trf("Dynamic ({hmin}-{hmax} MHz • Default)", hmin=hmin, hmax=hmax), 0, 0),
+            (_trf("Very Low / Cool ({hmin}-{p1_hi} MHz)", hmin=hmin, p1_hi=p1_hi), hmin, p1_hi),
+            (_trf("Low Power Saver ({hmin}-{p2_hi} MHz)", hmin=hmin, p2_hi=p2_hi), hmin, p2_hi),
+            (_trf("Balanced • GPU Headroom ({p3_lo}-{p3_hi} MHz)", p3_lo=p3_lo, p3_hi=p3_hi), p3_lo, p3_hi),
+            (_trf("High Gaming ({p4_lo}-{p4_hi} MHz)", p4_lo=p4_lo, p4_hi=p4_hi), p4_lo, p4_hi),
+            (_trf("High Performance ({p5_lo}-{p5_hi} MHz)", p5_lo=p5_lo, p5_hi=p5_hi), p5_lo, p5_hi),
+            (_trf("Maximum Full ({hmax}-{hmax} MHz)", hmax=hmax), hmax, hmax),
+            (_tr("Custom (Manual Values)"), None, None),
         ]
 
     state = {
@@ -288,7 +318,7 @@ def _gb_pro_attach_ui(group) -> None:
         "cpu_hw_min": 0,
         "cpu_hw_max": 0,
         "cpu_avail": [],
-        "cpu_presets": [("Membaca spesifikasi CPU...", None, None)],
+        "cpu_presets": [(_tr("Reading CPU specifications..."), None, None)],
         "gpu_supported": True,
         "gpu_steps": [0],
         "hw_sig_ui": "",
@@ -312,30 +342,214 @@ def _gb_pro_attach_ui(group) -> None:
         _th.Thread(target=_w, daemon=True).start()
 
     # 1. Header status live + tombol Boost & Lepas
-    status_row = _safe_row("Pro Engine & Status Hardware Asli", "Memuat sensor kernel...")
+    status_row = _safe_row(_gt_esc_amp(_tr("Pro Engine & Real Hardware Status")), _gt_esc_amp(_tr("Loading kernel sensors...")))
     hdr_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     hdr_btns.set_valign(Gtk.Align.CENTER)
     btn_boost = Gtk.Button(label="Boost Sekarang")
     btn_boost.add_css_class("suggested-action")
-    btn_revert = Gtk.Button(label="Normal / Lepas")
+    btn_revert = Gtk.Button(label=_tr("Normal / Release"))
     hdr_btns.append(btn_boost)
     hdr_btns.append(btn_revert)
     status_row.add_suffix(hdr_btns)
+    # === GT_LIVE_INDICATORS_START ===
+    import html as _gt_html
+
+    def _gt_set_row_sub(_row, _txt: str) -> None:
+        if hasattr(_row, "set_use_markup"):
+            try:
+                _row.set_use_markup(False)
+            except Exception:
+                pass
+            _row.set_subtitle(_txt)
+        else:
+            _row.set_subtitle(_gt_html.escape(_txt, quote=False))
+
+    def _gt_set_cls(_widget, _cls: str) -> None:
+        for _c in ("success", "warning", "error", "accent", "dim-label"):
+            _widget.remove_css_class(_c)
+        if _cls:
+            _widget.add_css_class(_cls)
+
+    def _gt_set_badge(_lbl, _txt: str, _cls: str) -> None:
+        _lbl.set_text(_txt)
+        _gt_set_cls(_lbl, _cls)
+
+    _gt_lang_codes = ("auto", "en", "id")
+    _gt_sys_lang_lbl = _tr("Indonesian") if _i18n.detect_system_lang() == "id" else _tr("English")
+    _gt_lang_labels = [
+        _trf("Auto ({lang})", lang=_gt_sys_lang_lbl),
+        "English",
+        "Bahasa Indonesia",
+    ]
+    gt_lang_row = _safe_row(
+        _gt_esc_amp(_tr("Language / Bahasa")),
+        _gt_esc_amp(_tr("Follows system language by default; restarts window when changed.")),
+    )
+    gt_lang_icon = Gtk.Image.new_from_icon_name("preferences-desktop-locale-symbolic")
+    gt_lang_icon.set_valign(Gtk.Align.CENTER)
+    if hasattr(gt_lang_row, "add_prefix"):
+        gt_lang_row.add_prefix(gt_lang_icon)
+    gt_lang_dd = Gtk.DropDown.new_from_strings(_gt_lang_labels)
+    gt_lang_dd.set_valign(Gtk.Align.CENTER)
+    _gt_cur_cfg_lang = _i18n.get_configured_lang()
+    gt_lang_dd.set_selected(_gt_lang_codes.index(_gt_cur_cfg_lang) if _gt_cur_cfg_lang in _gt_lang_codes else 0)
+    _gt_lang_state = {"ready": False}
+
+    def _gt_on_lang_changed(_dd, _pspec) -> None:
+        if not _gt_lang_state["ready"]:
+            return
+        _sel = int(_dd.get_selected())
+        if _sel < 0 or _sel >= len(_gt_lang_codes):
+            return
+        _code = _gt_lang_codes[_sel]
+        if _code == _i18n.get_configured_lang():
+            return
+        _i18n.set_configured_lang(_code)
+        import os as _gt_os
+        import shutil as _gt_sh
+        import subprocess as _gt_sp
+        import sys as _gt_sys
+        _bin = _gt_sh.which("game-booster") or _gt_os.path.abspath(_gt_sys.argv[0])
+        _cmd = [_gt_sys.executable, _bin] if _bin.endswith(".py") else [_bin]
+        try:
+            _gt_sp.Popen(
+                ["sh", "-c", 'sleep 0.35 && exec "$@"', "_", *_cmd],
+                start_new_session=True,
+                stdin=_gt_sp.DEVNULL,
+                stdout=_gt_sp.DEVNULL,
+                stderr=_gt_sp.DEVNULL,
+            )
+        except Exception:
+            pass
+        _root = _dd.get_root()
+        _app = _root.get_application() if (_root is not None and hasattr(_root, "get_application")) else None
+        if _app is not None:
+            _app.quit()
+        elif _root is not None and hasattr(_root, "close"):
+            _root.close()
+
+    gt_lang_dd.connect("notify::selected", _gt_on_lang_changed)
+    gt_lang_row.add_suffix(gt_lang_dd)
+    group.add(gt_lang_row)
+    _gt_lang_state["ready"] = True
+
+    gt_warn_row = _safe_row(_gt_esc_amp(_tr("Active Warnings")), "")
+    gt_warn_icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+    gt_warn_icon.set_valign(Gtk.Align.CENTER)
+    if hasattr(gt_warn_row, "add_prefix"):
+        gt_warn_row.add_prefix(gt_warn_icon)
+    gt_warn_row.set_visible(False)
+    group.add(gt_warn_row)
+
+    gt_power_row = _safe_row(_gt_esc_amp(_tr("System Power Source")), _gt_esc_amp(_tr("Reading AC / battery status...")))
+    gt_power_icon = Gtk.Image.new_from_icon_name("ac-adapter-symbolic")
+    gt_power_icon.set_valign(Gtk.Align.CENTER)
+    if hasattr(gt_power_row, "add_prefix"):
+        gt_power_row.add_prefix(gt_power_icon)
+    gt_power_badge = Gtk.Label(label=_tr("Reading"))
+    gt_power_badge.set_valign(Gtk.Align.CENTER)
+    gt_power_badge.add_css_class("caption")
+    gt_power_badge.add_css_class("dim-label")
+    gt_power_row.add_suffix(gt_power_badge)
+    group.add(gt_power_row)
+
+    gt_gm_row = _safe_row(_gt_esc_amp(_tr("gamemoded Status")), _gt_esc_amp(_tr("Checking for governor & nice conflicts...")))
+    gt_gm_icon = Gtk.Image.new_from_icon_name("applications-games-symbolic")
+    gt_gm_icon.set_valign(Gtk.Align.CENTER)
+    if hasattr(gt_gm_row, "add_prefix"):
+        gt_gm_row.add_prefix(gt_gm_icon)
+    gt_gm_badge = Gtk.Label(label=_tr("Reading"))
+    gt_gm_badge.set_valign(Gtk.Align.CENTER)
+    gt_gm_badge.add_css_class("caption")
+    gt_gm_badge.add_css_class("dim-label")
+    gt_gm_row.add_suffix(gt_gm_badge)
+    group.add(gt_gm_row)
+
+    def _gt_update_live_ui(_live: dict) -> None:
+        if not isinstance(_live, dict):
+            return
+        _pwr = _live.get("power")
+        if isinstance(_pwr, dict):
+            _src = str(_pwr.get("source") or "unknown")
+            _pct = _pwr.get("battery_pct")
+            _bst = str(_pwr.get("battery_status") or "").strip()
+            _has_bat = bool(_pwr.get("has_battery"))
+            _pct_s = f"{_pct}%" if _pct is not None else ""
+            _detail_s = " • ".join(_p for _p in (_pct_s, _bst) if _p)
+            if _src == "ac":
+                gt_power_icon.set_from_icon_name("ac-adapter-symbolic")
+                _gt_set_cls(gt_power_icon, "success")
+                _gt_set_badge(gt_power_badge, _trf("AC {pct}", pct=_pct_s) if _pct_s else _tr("AC Connected"), "success")
+                _sub = _tr("AC power active — full PL1 & MHz limits available")
+                if _has_bat and _detail_s:
+                    _sub = _trf("Charger connected ({detail}) — PL1 & MHz full limits available", detail=_detail_s)
+                _gt_set_row_sub(gt_power_row, _sub)
+            elif _src == "battery":
+                gt_power_icon.set_from_icon_name("battery-symbolic")
+                _gt_set_cls(gt_power_icon, "warning")
+                _gt_set_badge(gt_power_badge, _trf("Battery {pct}", pct=_pct_s) if _pct_s else _tr("Battery"), "warning")
+                _sub = _tr("Battery mode: plug in charger to prevent PL1 & MHz throttling")
+                if _detail_s:
+                    _sub = _trf("Battery mode ({detail}) — plug in charger to prevent PL1 & MHz throttling", detail=_detail_s)
+                _gt_set_row_sub(gt_power_row, _sub)
+            elif _src == "desktop":
+                gt_power_icon.set_from_icon_name("computer-symbolic")
+                _gt_set_cls(gt_power_icon, "dim-label")
+                _gt_set_badge(gt_power_badge, _tr("Desktop"), "dim-label")
+                _gt_set_row_sub(gt_power_row, _tr("Direct mains power (no battery)"))
+            else:
+                gt_power_icon.set_from_icon_name("dialog-question-symbolic")
+                _gt_set_cls(gt_power_icon, "dim-label")
+                _gt_set_badge(gt_power_badge, _tr("Unknown"), "dim-label")
+                _gt_set_row_sub(gt_power_row, _tr("Power supply status not readable from sysfs"))
+
+        _gm = _live.get("gamemoded")
+        if isinstance(_gm, dict):
+            _st = str(_gm.get("state") or "off")
+            _conflict = bool(_gm.get("conflict")) or _st == "active"
+            if _conflict:
+                gt_gm_icon.set_from_icon_name("dialog-error-symbolic")
+                _gt_set_cls(gt_gm_icon, "error")
+                _gt_set_badge(gt_gm_badge, _tr("Conflict"), "error")
+                _gt_set_row_sub(gt_gm_row, _tr("gamemoded is active concurrently — avoid gamemoderun to prevent governor & nice conflicts"))
+            elif _st == "standby":
+                gt_gm_icon.set_from_icon_name("applications-games-symbolic")
+                _gt_set_cls(gt_gm_icon, "dim-label")
+                _gt_set_badge(gt_gm_badge, _tr("Standby"), "dim-label")
+                _gt_set_row_sub(gt_gm_row, _tr("gamemoded daemon is running but inactive for this session"))
+            else:
+                gt_gm_icon.set_from_icon_name("emblem-ok-symbolic")
+                _gt_set_cls(gt_gm_icon, "success")
+                _gt_set_badge(gt_gm_badge, _tr("OK (Off)"), "success")
+                _gt_set_row_sub(gt_gm_row, _tr("No conflict with gamemoded"))
+
+        _warns_raw = _live.get("warnings")
+        _warns = [str(_w).strip() for _w in _warns_raw if str(_w).strip()] if isinstance(_warns_raw, list) else []
+        if _warns:
+            gt_warn_row.set_visible(True)
+            gt_warn_row.set_title(_trf("Active Warnings ({n})", n=len(_warns)))
+            _gt_set_row_sub(gt_warn_row, "\n".join(_warns))
+            _wcls = "error" if any(("conflict" in _w.lower() or "konflik" in _w.lower()) for _w in _warns) else "warning"
+            _gt_set_cls(gt_warn_row, _wcls)
+            _gt_set_cls(gt_warn_icon, _wcls)
+        else:
+            gt_warn_row.set_visible(False)
+    # === GT_LIVE_INDICATORS_END ===
     group.add(status_row)
 
     # 2. Info Spesifikasi Hardware Terdeteksi Otomatis
     hw_spec_row = _safe_row(
-        "Spesifikasi Hardware Terdeteksi (Otomatis)",
-        "Mendeteksi CPU & GPU sistem...",
+        _gt_esc_amp(_tr("Detected Hardware Specs (Automatic)")),
+        _gt_esc_amp(_tr("Detecting system CPU & GPU...")),
     )
     group.add(hw_spec_row)
 
     # 3. Profil Anti-Drop / Distribusi Daya TDP (label dinamis mengikuti hardware)
     prof_row = _safe_row(
-        "Profil Daya CPU vs GPU (Anti-Drop)",
-        "Otomatis menyesuaikan rentang MHz CPU & GPU laptop/PC ini.",
+        _gt_esc_amp(_tr("CPU vs GPU Power Profile (Anti-Drop)")),
+        _gt_esc_amp(_tr("Automatically adapts to this laptop/PC CPU & GPU MHz range.")),
     )
-    prof_dd = Gtk.DropDown.new_from_strings(["Membaca spesifikasi hardware..."])
+    prof_dd = Gtk.DropDown.new_from_strings([_tr("Reading hardware specifications...")])
     prof_dd.set_valign(Gtk.Align.CENTER)
     prof_row.add_suffix(prof_dd)
     group.add(prof_row)
@@ -350,7 +564,7 @@ def _gb_pro_attach_ui(group) -> None:
     prof_dd.connect("notify::selected", _on_prof)
 
     def _make_toggle(target, key: str, title: str, subtitle: str) -> Gtk.Switch:
-        row = _safe_row(title, subtitle)
+        row = _safe_row(_gt_esc_amp(title), _gt_esc_amp(subtitle))
         sw = Gtk.Switch()
         sw.set_valign(Gtk.Align.CENTER)
         row.add_suffix(sw)
@@ -381,24 +595,24 @@ def _gb_pro_attach_ui(group) -> None:
     _make_toggle(
         group,
         "oc_sustained_boost",
-        "Max Sustained Boost (EPB=0, GPU Max/Boost & RAPL Spec)",
-        "Aktifkan bias performa penuh & naikkan PL1 hanya sampai batas resmi vendor (bila dibuka BIOS).",
+        _tr("Max Sustained Boost (EPB=0, GPU Max/Boost & RAPL Spec)"),
+        _tr("Enable full performance bias & raise PL1 only up to official vendor cap (if BIOS allows)."),
     )
     _make_toggle(
         group,
         "gpu_force_render",
-        "Paksa Render GPU Hardware (crocus)",
-        "Set MESA_LOADER_DRIVER_OVERRIDE=crocus & LIBGL_ALWAYS_SOFTWARE=0 di Flatpak PolyMC/Sober.",
+        _tr("Force Hardware GPU Rendering (crocus)"),
+        _tr("Set MESA_LOADER_DRIVER_OVERRIDE=crocus & LIBGL_ALWAYS_SOFTWARE=0 for Flatpak PolyMC/Sober."),
     )
     _make_toggle(
         group,
         "wine_force_opengl",
-        "Paksa OpenGL Wine/Proton (WINED3D)",
-        "Set PROTON_USE_WINED3D=1 untuk game Steam/Windows bila DXVK bermasalah.",
+        _tr("Force OpenGL for Wine/Proton (WINED3D)"),
+        _tr("Set PROTON_USE_WINED3D=1 for Steam/Windows games if DXVK has issues."),
     )
 
-    mhz_row = _safe_row("Target Kunci Clock GPU", "Membaca rentang frekuensi GPU sistem...")
-    mhz_dd = Gtk.DropDown.new_from_strings(["Membaca spesifikasi GPU..."])
+    mhz_row = _safe_row(_gt_esc_amp(_tr("GPU Clock Lock Target")), _gt_esc_amp(_tr("Reading system GPU frequency range...")))
+    mhz_dd = Gtk.DropDown.new_from_strings([_tr("Reading GPU specifications...")])
     mhz_dd.set_valign(Gtk.Align.CENTER)
     mhz_row.add_suffix(mhz_dd)
     group.add(mhz_row)
@@ -417,23 +631,23 @@ def _gb_pro_attach_ui(group) -> None:
     _make_toggle(
         group,
         "cpu_freq_enabled",
-        "Atur Manual Batas CPU MHz (Mode Game)",
-        "Terapkan batas scaling_min_freq & scaling_max_freq hanya saat bermain (rollback saat selesai).",
+        _tr("Manual CPU MHz Limits (Game Mode)"),
+        _tr("Apply scaling_min_freq & scaling_max_freq limits only while gaming (reverts on exit)."),
     )
     _make_toggle(
         group,
         "apply_cpu_on_idle",
-        "Kunci CPU MHz Juga Saat Idle (Tidak Disarankan)",
-        "Biarkan MATI agar clock CPU otomatis turun saat game ditutup dan suhu tetap dingin.",
+        _tr("Keep CPU MHz Locked When Idle (Not Recommended)"),
+        _tr("Keep OFF so CPU clocks scale down automatically after gaming to stay cool."),
     )
 
-    cpu_preset_row = _safe_row("Preset Cepat CPU MHz", "Menyesuaikan otomatis rentang MHz prosesor sistem.")
-    cpu_preset_dd = Gtk.DropDown.new_from_strings(["Membaca spesifikasi CPU..."])
+    cpu_preset_row = _safe_row(_gt_esc_amp(_tr("CPU MHz Quick Preset")), _gt_esc_amp(_tr("Automatically adapts to the system processor MHz range.")))
+    cpu_preset_dd = Gtk.DropDown.new_from_strings([_tr("Reading CPU specifications...")])
     cpu_preset_dd.set_valign(Gtk.Align.CENTER)
     cpu_preset_row.add_suffix(cpu_preset_dd)
     group.add(cpu_preset_row)
 
-    cpu_custom_row = _safe_row("Angka Kustom CPU (Min / Max MHz)", "Membaca batas frekuensi hardware...")
+    cpu_custom_row = _safe_row(_gt_esc_amp(_tr("Custom CPU Limits (Min / Max MHz)")), _gt_esc_amp(_tr("Reading hardware frequency limits...")))
     cpu_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     cpu_box.set_valign(Gtk.Align.CENTER)
 
@@ -447,7 +661,7 @@ def _gb_pro_attach_ui(group) -> None:
         sp.set_valign(Gtk.Align.CENTER)
 
     lbl_sep = Gtk.Label(label="-")
-    btn_cpu_apply = Gtk.Button(label="Simpan & Pakai")
+    btn_cpu_apply = Gtk.Button(label=_tr("Save & Apply"))
     btn_cpu_apply.set_valign(Gtk.Align.CENTER)
     btn_cpu_apply.add_css_class("suggested-action")
     btn_cpu_reset = Gtk.Button(label="Reset")
@@ -517,87 +731,90 @@ def _gb_pro_attach_ui(group) -> None:
     _make_toggle(
         group,
         "force_perf_enabled",
-        "Force Performance CPU & Swappiness 10",
-        "Kunci governor performance, EPP, Turbo aktif, dan swappiness=10 saat Mode Game.",
+        _tr("Force Performance CPU & Swappiness 10"),
+        _tr("Lock performance governor, EPP, Turbo ON, and swappiness=10 during Game Mode."),
     )
     _make_toggle(
         group,
         "boost_game_threads",
-        "Prioritas Penuh Thread Game (nice -10 + I/O)",
-        "Naikkan semua thread java/sober/wine/Steam & ionice tertinggi (aman di bawah compositor).",
+        _tr("Full Game Thread Priority (nice -10 + I/O)"),
+        _tr("Boost all java/sober/wine/Steam threads & highest ionice (safe below compositor)."),
     )
     _make_toggle(
         group,
         "pause_ananicy_on_game",
-        "Jeda ananicy-cpp Saat Mode Game",
-        "Cegah ananicy-cpp mereset prioritas game; otomatis hidup kembali saat selesai.",
+        _tr("Pause ananicy-cpp During Game Mode"),
+        _tr("Prevent ananicy-cpp from resetting game priority; automatically resumes when done."),
     )
     _make_toggle(
         group,
         "demote_bg_apps",
-        "Redam Aplikasi Latar Belakang",
-        "Turunkan browser, editor, & indexer ke nice +15 / I/O idle tanpa menyentuh audio/compositor.",
+        _tr("Throttle Background Apps"),
+        _tr("Lower browsers, editors & indexers to nice +15 / idle I/O without touching audio/compositor."),
     )
 
     # 7. Pengaturan lanjutan
     exp = Adw.ExpanderRow(
-        title="Fitur Lanjutan: Thermal, Service &amp; Latar Belakang",
-        subtitle="Kontrol suhu otomatis, jeda service, mode tutup ke background &amp; konflik daemon lama.",
+        title=_gt_esc_amp(_tr("Advanced Features: Thermal, Services &amp; Background")),
+        subtitle=_gt_esc_amp(_tr("Automatic thermal control, service pausing, close-to-background &amp; legacy daemon conflicts.")),
     )
     group.add(exp)
 
     _make_toggle(
         exp,
         "thermal_guard_enabled",
-        "Thermal Guard Otomatis (82°C)",
-        "Lepas RAPL & turunkan GPU saat CPU ≥82°C; lepas batas CPU di ≥86°C; pulih ≤73°C.",
+        _tr("Automatic Thermal Guard (82°C)"),
+        _tr("Release RAPL & lower GPU at CPU ≥82°C; release CPU limits at ≥86°C; recover ≤73°C."),
     )
     _make_toggle(
         exp,
         "pause_localsearch",
         "Jeda Indexer File (localsearch-3)",
-        "Hentikan localsearch-3 saat main agar storage tidak stall; hidup kembali saat selesai.",
+        _tr("Stop localsearch-3 while gaming to avoid storage stalls; resumes when done."),
     )
     _make_toggle(
         exp,
         "pause_heavy_user_services",
-        "Jeda Bot & Remote Desktop Saat Main",
-        "Hentikan sementara wa-bot, Cloudflare tunnel & cachy-remote (auto-start kembali).",
+        _tr("Pause Bot & Remote Desktop While Gaming"),
+        _tr("Temporarily pause wa-bot, Cloudflare tunnel & cachy-remote (auto-resumes afterwards)."),
     )
     _make_toggle(
         exp,
         "keep_running_on_close",
-        "Tetap Aktif di Latar Belakang Saat Ditutup",
-        "Menutup jendela hanya mematikan GUI; daemon game-booster.service tetap berjalan.",
+        _tr("Keep Running in Background When Closed"),
+        _tr("Closing the window only exits the GUI; game-booster.service daemon keeps running."),
     )
     _make_toggle(
         exp,
         "lower_gui_priority",
         "Turunkan Prioritas GUI (nice +5)",
-        "Cegah jendela GUI menyela thread game jika dibiarkan terbuka di workspace lain.",
+        _tr("Prevent GUI window from competing with game threads if left open on another workspace."),
     )
     _make_toggle(
         exp,
         "notify_on_game",
         "Notifikasi Desktop Mode Game",
-        "Kirim notify-send saat Mode Game aktif/mati, Thermal Guard, atau GUI ditutup.",
+        _tr("Send notify-send when Game Mode starts/stops, Thermal Guard triggers, or GUI closes."),
     )
     _make_toggle(
         exp,
         "autostart_daemon",
-        "Auto-Start Daemon Saat Login",
-        "Aktifkan/nonaktifkan game-booster.service otomatis lewat systemd --user.",
+        _tr("Auto-Start Daemon on Login"),
+        _tr("Enable/disable game-booster.service automatically via systemd --user."),
     )
 
-    legacy_row = _safe_row("Bersihkan Konflik niri-gamemode Lama", "Memeriksa daemon lama...")
+    legacy_row = _safe_row(_gt_esc_amp(_tr("Clear Legacy niri-gamemode Conflict")), _gt_esc_amp(_tr("Checking legacy daemon...")))
     btn_legacy = Gtk.Button(label="Hentikan")
     btn_legacy.set_valign(Gtk.Align.CENTER)
     legacy_row.add_suffix(btn_legacy)
     exp.add_row(legacy_row)
 
     def _apply_status(res: dict) -> bool:
+        # GT_LIVE_INDICATORS_CALL
+        if isinstance(res, dict) and isinstance(res.get('live'), dict):
+            _gt_update_live_ui(res['live'])
         if not res or not res.get("ok"):
-            status_row.set_subtitle("Daemon belum merespons Pro API (coba restart game-booster.service).")
+            status_row.set_subtitle(_gt_esc_amp(_tr("Daemon is not responding to Pro API (try restarting game-booster.service).")))
             return False
         cfg = res.get("cfg") or {}
         live = res.get("live") or {}
@@ -609,12 +826,12 @@ def _gb_pro_attach_ui(group) -> None:
         hw_min = int(cpu.get("hw_min") or 0)
         hw_max = int(cpu.get("hw_max") or 0)
         avail_mhz = list(cpu.get("avail_mhz") or [])
-        cpu_model = str(cpu.get("model") or "CPU Tidak Diketahui")
+        cpu_model = str(cpu.get("model") or _tr("Unknown CPU"))
 
         gpu_sup = bool(gpu.get("supported", False))
         rpn = int(gpu.get("rpn") or 0)
         rp0 = int(gpu.get("rp0") or 0)
-        gpu_model = str(gpu.get("model") or "GPU Tidak Terdeteksi")
+        gpu_model = str(gpu.get("model") or _tr("GPU Not Detected"))
         steps = list(gpu.get("steps_mhz") or [0])
 
         hw_sig_now = f"{cpu_model}|{hw_min}-{hw_max}|{avail_mhz}|{gpu_model}|{rpn}-{rp0}|{steps}"
@@ -639,8 +856,8 @@ def _gb_pro_attach_ui(group) -> None:
                     state["cpu_presets"] = presets
                     cpu_preset_dd.set_model(Gtk.StringList.new([p[0] for p in presets]))
                 else:
-                    state["cpu_presets"] = [("Tidak Didukung Hardware Ini", None, None)]
-                    cpu_preset_dd.set_model(Gtk.StringList.new(["Tidak Didukung Hardware Ini"]))
+                    state["cpu_presets"] = [(_tr("Not Supported on This Hardware"), None, None)]
+                    cpu_preset_dd.set_model(Gtk.StringList.new([_tr("Not Supported on This Hardware")]))
 
                 for w_cpu in (cpu_preset_dd, spin_min, spin_max, btn_cpu_apply, btn_cpu_reset):
                     w_cpu.set_sensitive(cpu_sup)
@@ -652,22 +869,22 @@ def _gb_pro_attach_ui(group) -> None:
                     mid_idx = max(1, (len(steps) - 1) // 2)
                     for i_m, m in enumerate(steps):
                         if m == 0:
-                            glabels.append(f"Dinamis ({rpn}-{rp0} MHz)")
+                            glabels.append(_trf("Dynamic ({rpn}-{rp0} MHz)", rpn=rpn, rp0=rp0))
                         elif m == rp0:
                             glabels.append(f"{m} MHz (Maks RP0)")
                         elif i_m == 1:
-                            glabels.append(f"{m} MHz (Hemat)")
+                            glabels.append(_trf("{m} MHz (Saver)", m=m))
                         elif i_m == mid_idx:
                             glabels.append(f"{m} MHz (Seimbang)")
                         else:
                             glabels.append(f"{m} MHz")
                     mhz_dd.set_model(Gtk.StringList.new(glabels))
                     mhz_dd.set_sensitive(True)
-                    mhz_row.set_subtitle(f"Rentang hardware {gpu_model}: {rpn}–{rp0} MHz (otomatis kembali saat keluar).")
+                    mhz_row.set_subtitle(_gt_esc_amp(_trf("Hardware range for {gpu_model}: {rpn}–{rp0} MHz (reverts automatically on exit).", gpu_model=gpu_model, rpn=rpn, rp0=rp0)))
                 else:
-                    mhz_dd.set_model(Gtk.StringList.new(["Tidak Didukung Hardware Ini"]))
+                    mhz_dd.set_model(Gtk.StringList.new([_tr("Not Supported on This Hardware")]))
                     mhz_dd.set_sensitive(False)
-                    mhz_row.set_subtitle(f"{gpu_model} tidak mengekspos pengaturan clock MHz di kernel.")
+                    mhz_row.set_subtitle(_gt_esc_amp(_trf("{gpu_model} does not expose MHz clock controls in the kernel.", gpu_model=gpu_model)))
 
                 # Label profil daya otomatis mengikuti CPU & GPU user
                 span = max(0, hw_max - hw_min)
@@ -678,8 +895,8 @@ def _gb_pro_attach_ui(group) -> None:
                 g_bal = min([s for s in steps if s > 0], key=lambda s: abs(s - (rpn + round((rp0 - rpn) * 0.65)))) if (gpu_sup and len(steps) > 1) else 0
                 g_low = min([s for s in steps if s > 0], key=lambda s: abs(s - (rpn + round((rp0 - rpn) * 0.45)))) if (gpu_sup and len(steps) > 1) else 0
                 prof_labels = [
-                    "Kustom (Manual)",
-                    "Idle / Default Aman",
+                    _tr("Custom (Manual)"),
+                    _tr("Idle / Safe Default"),
                     f"Seimbang TDP (CPU {b_lo}-{b_hi} • GPU {g_bal or 'Auto'})",
                     f"Fokus CPU ({cf_lo}-{hw_max} • GPU {g_low or 'Auto'})",
                     f"Fokus GPU (CPU {hw_min}-{gf_hi} • GPU {rp0 or 'Auto'})",
@@ -719,7 +936,7 @@ def _gb_pro_attach_ui(group) -> None:
 
         cpu_spec_txt = f"{cpu_model} ({hw_min}-{hw_max} MHz)" if cpu_sup else f"{cpu_model} (cpufreq n/a)"
         gpu_spec_txt = f"{gpu_model} ({rpn}-{rp0} MHz)" if gpu_sup else f"{gpu_model} (clock lock n/a)"
-        hw_spec_row.set_subtitle(f"CPU: {cpu_spec_txt}  •  GPU: {gpu_spec_txt}")
+        hw_spec_row.set_subtitle(_gt_esc_amp(f"CPU: {cpu_spec_txt}  •  GPU: {gpu_spec_txt}"))
 
         ctxt = f"{cpu.get('min') or '-'}/{cpu.get('cur') or '-'}/{cpu.get('max') or '-'} MHz"
         gtxt = (
@@ -735,28 +952,27 @@ def _gb_pro_attach_ui(group) -> None:
             rapl_txt = "RAPL n/a"
         mode_lbl = "GAME" if live.get("in_game") else "IDLE"
         epb_txt = f"EPB:{cpu.get('epb')}" if cpu.get("epb") is not None else "EPB:-"
-        warn = " • PERLU SUDOERS" if not live.get("sudo_pro_ok", True) else ""
+        warn = _tr(" • SUDOERS REQUIRED") if not live.get("sudo_pro_ok", True) else ""
         ts = live.get("thermal_state", "normal")
         ts_txt = f" • TG:{ts}" if ts != "normal" else ""
         status_row.set_subtitle(
-            f"[{mode_lbl}] CPU {ctxt} ({epb_txt}) • GPU {gtxt} • {rapl_txt} • "
-            f"Suhu {ttxt} • Swap {live.get('swappiness','-')}{ts_txt}{warn}"
+            _gt_esc_amp(_trf("[{mode_lbl}] CPU {ctxt} ({epb_txt}) • GPU {gtxt} • {rapl_txt} • Temp {ttxt} • Swap {swap}{ts_txt}{warn}", mode_lbl=mode_lbl, ctxt=ctxt, epb_txt=epb_txt, gtxt=gtxt, rapl_txt=rapl_txt, ttxt=ttxt, swap=live.get("swappiness", "-"), ts_txt=ts_txt, warn=warn))
         )
         if cpu_sup:
-            apply_note = " (aktif saat game)" if not cfg.get("apply_cpu_on_idle") else " (aktif juga idle)"
-            target_txt = f"{c_mn if c_mn > 0 else hw_min}-{c_mx if c_mx > 0 else hw_max} MHz{apply_note}" if c_en else "dinamis bawaan"
+            apply_note = _tr(" (active while gaming)") if not cfg.get("apply_cpu_on_idle") else _tr(" (also active idle)")
+            target_txt = f"{c_mn if c_mn > 0 else hw_min}-{c_mx if c_mx > 0 else hw_max} MHz{apply_note}" if c_en else _tr("default dynamic")
             cpu_custom_row.set_subtitle(
-                f"Rentang hardware: {hw_min}-{hw_max} MHz ({cpu.get('driver','-')}) • Target: {target_txt}"
+                _gt_esc_amp(_trf("Hardware range: {hw_min}-{hw_max} MHz ({driver}) • Target: {target_txt}", hw_min=hw_min, hw_max=hw_max, driver=cpu.get("driver", "-"), target_txt=target_txt))
             )
         else:
-            cpu_custom_row.set_subtitle("Driver cpufreq tidak tersedia di kernel/perangkat ini.")
+            cpu_custom_row.set_subtitle(_gt_esc_amp(_tr("cpufreq driver is not available on this kernel/device.")))
 
         lpids = live.get("legacy_pids") or []
         if lpids:
-            legacy_row.set_subtitle(f"TERDETEKSI AKTIF (PID {', '.join(map(str, lpids))}) — klik Hentikan agar tidak bentrok.")
+            legacy_row.set_subtitle(_gt_esc_amp(_trf("DETECTED ACTIVE (PID {pids}) — click Stop to avoid conflicts.", pids=", ".join(map(str, lpids)))))
             btn_legacy.set_sensitive(True)
         else:
-            legacy_row.set_subtitle("Aman — tidak ada daemon lama niri-gamemode yang berjalan.")
+            legacy_row.set_subtitle(_gt_esc_amp(_tr("OK — no legacy niri-gamemode daemon is running.")))
             btn_legacy.set_sensitive(False)
         return False
 
@@ -779,8 +995,8 @@ def _gb_pro_attach_ui(group) -> None:
                     nb = _sh.which("notify-send")
                     if nb:
                         _sp.Popen(
-                            [nb, "-a", "GameTools", "-t", "3000", "GameTools Aktif di Latar Belakang",
-                             "GUI ditutup agar hemat RAM/CPU; optimasi & deteksi game tetap berjalan."],
+                            [nb, "-a", "GameTools", "-t", "3000", _tr("GameTools Running in Background"),
+                             _tr("GUI closed to save RAM/CPU; game detection & optimization remain active.")],
                             stdout=_sp.DEVNULL,
                             stderr=_sp.DEVNULL,
                         )
@@ -809,23 +1025,7 @@ def _gb_pro_attach_ui(group) -> None:
 
     # === GB_ABOUT_START ===
     _gb_license_text = (
-        "MIT License\n\n"
-        "Copyright (c) 2026 Yuda Dev Software (Pembuat: Yuda)\n\n"
-        "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
-        "of this software and associated documentation files (the \"Software\"), to deal\n"
-        "in the Software without restriction, including without limitation the rights\n"
-        "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n"
-        "copies of the Software, and to permit persons to whom the Software is\n"
-        "furnished to do so, subject to the following conditions:\n\n"
-        "The above copyright notice and this permission notice shall be included in all\n"
-        "copies or substantial portions of the Software.\n\n"
-        "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n"
-        "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n"
-        "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n"
-        "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n"
-        "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n"
-        "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n"
-        "SOFTWARE."
+        "MIT License\n\nCopyright (c) 2026 Yuda Dev Software (Author: Yuda)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
     )
 
     def _show_about_dialog(_btn) -> None:
@@ -834,20 +1034,19 @@ def _gb_pro_attach_ui(group) -> None:
             dlg = Adw.AboutDialog()
             dlg.set_application_name("GameTools")
             dlg.set_developer_name("Yuda Dev Software")
-            dlg.set_version("1.3.0")
+            dlg.set_version("1.4.0")
             dlg.set_developers(["Yuda (Yuda Dev Software)"])
             dlg.set_copyright("© 2026 Yuda Dev Software")
             dlg.set_license_type(Gtk.License.MIT_X11)
             dlg.set_license(_gb_license_text)
             dlg.set_comments(
-                "Optimasi CPU, GPU, RAM & prioritas game realtime tanpa gimmick "
-                "untuk CachyOS Linux & Windows 10."
+                _tr("Realtime CPU, GPU, RAM & game priority optimizer without gimmicks for CachyOS Linux & Windows 10.")
             )
             dlg.present(root if isinstance(root, Gtk.Window) else None)
             return
 
         win = Gtk.Window(
-            title="Tentang & Lisensi — Yuda Dev Software",
+            title=_tr("About & License — Yuda Dev Software"),
             default_width=540,
             default_height=440,
         )
@@ -860,8 +1059,7 @@ def _gb_pro_attach_ui(group) -> None:
         box.set_margin_start(14)
         box.set_margin_end(14)
         hdr = Gtk.Label(
-            label="GameTools v1.3.0 — Yuda Dev Software\n"
-                  "Pembuat: Yuda • © 2026 Yuda Dev Software • Lisensi: MIT"
+            label=_tr("GameTools v1.4.0 — Yuda Dev Software\nAuthor: Yuda • © 2026 Yuda Dev Software • License: MIT")
         )
         hdr.set_xalign(0.0)
         hdr.set_wrap(True)
@@ -876,10 +1074,10 @@ def _gb_pro_attach_ui(group) -> None:
         win.present()
 
     about_row = _safe_row(
-        "Tentang Yuda Dev Software & Lisensi",
-        "GameTools v1.3.0 • Pembuat: Yuda • © 2026 Yuda Dev Software (MIT License)",
+        _gt_esc_amp(_tr("About Yuda Dev Software & License")),
+        _gt_esc_amp(_tr("GameTools v1.4.0 • Author: Yuda • © 2026 Yuda Dev Software (MIT License)")),
     )
-    btn_about = Gtk.Button(label="Lihat Lisensi")
+    btn_about = Gtk.Button(label=_tr("View License"))
     btn_about.set_valign(Gtk.Align.CENTER)
     btn_about.connect("clicked", _show_about_dialog)
     about_row.add_suffix(btn_about)
@@ -1011,7 +1209,7 @@ class HardwareGauge(Gtk.DrawingArea):
 
 class AddGameDialog(Gtk.Window):
     def __init__(self, parent: Gtk.Window, on_submit: Any) -> None:
-        super().__init__(transient_for=parent, modal=True, title="Tambah Game / .exe")
+        super().__init__(transient_for=parent, modal=True, title=_tr("Add Game / .exe"))
         self.set_default_size(480, 440)
         self.on_submit = on_submit
 
@@ -1022,22 +1220,22 @@ class AddGameDialog(Gtk.Window):
         box.set_margin_start(16)
         box.set_margin_end(16)
 
-        grp = Adw.PreferencesGroup(title="Detail Game", description="Pilih file .exe / binary / perintah launcher.")
-        self.name_row = Adw.EntryRow(title="Nama Game")
+        grp = Adw.PreferencesGroup(title="Detail Game", description=_gt_esc_amp(_tr("Select an .exe / binary / launcher command.")))
+        self.name_row = Adw.EntryRow(title=_gt_esc_amp(_tr("Game Name")))
         self.path_row = Adw.EntryRow(title="Path Executable (.exe / .sh / binary)")
         self.cmd_row = Adw.EntryRow(title="Launch Command (opsional, timpa path)")
-        self.pat_row = Adw.EntryRow(title="Kata Kunci Deteksi Proses (pisahkan koma)")
+        self.pat_row = Adw.EntryRow(title=_gt_esc_amp(_tr("Process Detection Keywords (comma-separated)")))
 
         self.cat_drop = Gtk.DropDown.new_from_strings(["exe", "minecraft", "roblox", "steam", "native", "custom"])
         cat_row = Adw.ActionRow(title="Kategori")
         cat_row.add_suffix(self.cat_drop)
 
-        self.auto_row = Adw.SwitchRow(title="Aktifkan Mode Game Otomatis")
+        self.auto_row = Adw.SwitchRow(title=_gt_esc_amp(_tr("Enable Automatic Game Mode")))
         self.auto_row.set_active(True)
-        self.gm_row = Adw.SwitchRow(title="Gunakan gamemoderun saat dijalankan")
+        self.gm_row = Adw.SwitchRow(title=_gt_esc_amp(_tr("Use gamemoderun when launching")))
         self.gm_row.set_active(True)
 
-        browse_btn = Gtk.Button(label="Pilih File...")
+        browse_btn = Gtk.Button(label=_tr("Select File..."))
         browse_btn.connect("clicked", self._on_browse)
         self.path_row.add_suffix(browse_btn)
 
@@ -1046,9 +1244,9 @@ class AddGameDialog(Gtk.Window):
         box.append(grp)
 
         btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, halign=Gtk.Align.END)
-        cancel_btn = Gtk.Button(label="Batal")
+        cancel_btn = Gtk.Button(label=_tr("Cancel"))
         cancel_btn.connect("clicked", lambda *_: self.close())
-        save_btn = Gtk.Button(label="Simpan Game")
+        save_btn = Gtk.Button(label=_tr("Save Game"))
         save_btn.add_css_class("suggested-action")
         save_btn.connect("clicked", self._on_save)
         btns.append(cancel_btn)
@@ -1059,7 +1257,7 @@ class AddGameDialog(Gtk.Window):
         self.set_child(scroll)
 
     def _on_browse(self, _btn: Gtk.Button) -> None:
-        dialog = Gtk.FileDialog(title="Pilih File Game / .exe")
+        dialog = Gtk.FileDialog(title=_tr("Select Game / .exe File"))
         flt = Gtk.FileFilter()
         flt.set_name("Executable / Game (.exe, .sh, AppImage)")
         flt.add_pattern("*.exe")
@@ -1151,7 +1349,7 @@ class MainWindow(Adw.ApplicationWindow):
             if "msg" in res and res["msg"]:
                 GLib.idle_add(self._set_toast, str(res["msg"]))
             elif "added" in res:
-                GLib.idle_add(self._set_toast, f"Scan selesai: +{res['added']} game baru (total {res['total']})")
+                GLib.idle_add(self._set_toast, _trf("Scan complete: +{added} new game(s) (total {total})", added=res["added"], total=res["total"]))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1172,7 +1370,7 @@ class MainWindow(Adw.ApplicationWindow):
         header.set_title_widget(switcher)
 
         rollback_btn = Gtk.Button(label="Rollback")
-        rollback_btn.set_tooltip_text("Kembalikan semua pengaturan ke normal")
+        rollback_btn.set_tooltip_text(_tr("Restore all settings to normal"))
         rollback_btn.connect("clicked", lambda *_: self._async_cmd({"cmd": "rollback"}))
         header.pack_end(rollback_btn)
 
@@ -1180,7 +1378,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.view_stack.add_titled_with_icon(self._build_tab_switch(), "switch", "Game Switch", "applications-games-symbolic")
         self.view_stack.add_titled_with_icon(self._build_tab_library(), "library", "Sortir Game", "view-list-symbolic")
         self.view_stack.add_titled_with_icon(self._build_tab_booster(), "booster", "GameTools", "preferences-system-symbolic")
-        self.view_stack.add_titled_with_icon(self._build_tab_system(), "system", "Sistem & Niri", "utilities-terminal-symbolic")
+        self.view_stack.add_titled_with_icon(self._build_tab_system(), "system", _tr("System & Niri"), "utilities-terminal-symbolic")
 
         toolbar_view.set_content(self.view_stack)
         self.toast_overlay.set_child(toolbar_view)
@@ -1201,12 +1399,12 @@ class MainWindow(Adw.ApplicationWindow):
         hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
         self.hero_title = Gtk.Label(label="GameTools — Balanced", xalign=0)
         self.hero_title.add_css_class("gm-title-lg")
-        self.hero_sub = Gtk.Label(label="Menunggu deteksi game terdaftar atau file .exe Wine/Proton...", xalign=0, wrap=True)
+        self.hero_sub = Gtk.Label(label=_tr("Waiting for a registered game or Wine/Proton .exe file..."), xalign=0, wrap=True)
         self.hero_sub.add_css_class("gm-dim")
         hero_text.append(self.hero_title)
         hero_text.append(self.hero_sub)
 
-        self.quick_toggle_btn = Gtk.Button(label="Aktifkan Game Mode")
+        self.quick_toggle_btn = Gtk.Button(label=_tr("Enable Game Mode"))
         self.quick_toggle_btn.add_css_class("suggested-action")
         self.quick_toggle_btn.set_valign(Gtk.Align.CENTER)
         self.quick_toggle_btn.connect("clicked", lambda *_: self._async_cmd({"cmd": "toggle_game"}))
@@ -1232,9 +1430,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.mode_buttons: dict[str, Gtk.Button] = {}
         for key, label in (
             ("game", "Game Mode\nFokus CPU/GPU & RAM"),
-            ("idle", "Balanced\nNormal Harian"),
+            ("idle", _tr("Balanced\nDaily Normal")),
             ("coding", "Coding & Server\nEditor + Service"),
-            ("media", "Nonton / Adem\nPower-Saver"),
+            ("media", _tr("Media / Cool\nPower-Saver")),
         ):
             btn = Gtk.Button(label=label)
             btn.add_css_class("gm-mode-btn")
@@ -1258,12 +1456,12 @@ class MainWindow(Adw.ApplicationWindow):
             return v
 
         self.stat_bg_tuned = make_stat("Bg App Ditahan")
-        self.stat_cache = make_stat("Cache HDD Lega")
+        self.stat_cache = make_stat(_tr("HDD Cache Freed"))
         self.stat_gpu_clk = make_stat("GPU Boost")
         self.stat_helper = make_stat("Deep Boost")
         root.append(stats_card)
 
-        run_hdr = Gtk.Label(label="PROSES GAME TERDETEKSI SEKARANG", xalign=0)
+        run_hdr = Gtk.Label(label=_tr("DETECTED GAME PROCESSES RIGHT NOW"), xalign=0)
         run_hdr.add_css_class("gm-section-title")
         root.append(run_hdr)
 
@@ -1285,19 +1483,19 @@ class MainWindow(Adw.ApplicationWindow):
         root.set_margin_end(16)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.search_entry = Gtk.SearchEntry(placeholder_text="Cari nama game atau file .exe...", hexpand=True)
+        self.search_entry = Gtk.SearchEntry(placeholder_text=_tr("Search game name or .exe file..."), hexpand=True)
         self.search_entry.connect("search-changed", self._on_search_changed)
 
         self.sort_drop = Gtk.DropDown.new_from_strings([
-            "Terakhir Dimainkan", "Nama (A–Z)", "Paling Sering", "Kategori / .exe Dulu",
+            "Terakhir Dimainkan", _tr("Name (A–Z)"), "Paling Sering", "Kategori / .exe Dulu",
         ])
         self.sort_drop.connect("notify::selected", self._on_sort_changed)
 
-        scan_btn = Gtk.Button(label="Scan Ulang")
-        scan_btn.set_tooltip_text("Scan Steam, PolyMC/Prism, Roblox Sober, dan folder .exe")
+        scan_btn = Gtk.Button(label=_tr("Rescan"))
+        scan_btn.set_tooltip_text(_tr("Scan Steam, PolyMC/Prism, Roblox Sober, and .exe folders"))
         scan_btn.connect("clicked", lambda *_: self._async_cmd({"cmd": "scan_games"}, refresh_games=True))
 
-        add_btn = Gtk.Button(label="+ Tambah Game")
+        add_btn = Gtk.Button(label=_tr("+ Add Game"))
         add_btn.add_css_class("suggested-action")
         add_btn.connect("clicked", self._open_add_dialog)
 
@@ -1310,7 +1508,7 @@ class MainWindow(Adw.ApplicationWindow):
         chips_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.chip_btns: dict[str, Gtk.Button] = {}
         for key, lbl in (
-            ("all", "Semua"), ("exe", ".exe (Wine/Proton)"),
+            ("all", _tr("All")), ("exe", ".exe (Wine/Proton)"),
             ("minecraft", "Minecraft"), ("roblox", "Roblox"),
             ("steam", "Steam"), ("native", "Native Linux"), ("custom", "Custom"),
         ):
@@ -1374,10 +1572,10 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             items.sort(key=lambda g: (g["id"] not in self._running_ids, -int(g.get("last_played", 0)), g.get("name", "").lower()))
 
-        self.lib_count_lbl.set_text(f"Menampilkan {len(items)} dari {len(self._games_cache)} game (termasuk auto-detect .exe)")
+        self.lib_count_lbl.set_text(_trf("Showing {shown} of {total} games (including auto-detected .exe)", shown=len(items), total=len(self._games_cache)))
 
         if not items:
-            empty = Gtk.Label(label="Belum ada game cocok. Klik 'Scan Ulang' atau '+ Tambah Game'.", xalign=0)
+            empty = Gtk.Label(label=_tr("No matching games yet. Click 'Rescan' or '+ Add Game'."), xalign=0)
             empty.add_css_class("gm-dim")
             self.lib_list.append(empty)
             return
@@ -1419,7 +1617,7 @@ class MainWindow(Adw.ApplicationWindow):
             auto_sw = Gtk.Switch()
             auto_sw.set_active(bool(g.get("auto_trigger", True)))
             auto_sw.set_valign(Gtk.Align.CENTER)
-            auto_sw.set_tooltip_text("Otomatis masuk Game Mode saat game ini terbuka")
+            auto_sw.set_tooltip_text(_tr("Automatically enter Game Mode when this game opens"))
             auto_sw.connect("notify::active", lambda sw, _p, gid=g["id"]: self._async_cmd(
                 {"cmd": "update_game", "id": gid, "patch": {"auto_trigger": sw.get_active()}},
                 refresh_games=True,
@@ -1433,7 +1631,7 @@ class MainWindow(Adw.ApplicationWindow):
             del_btn = Gtk.Button(icon_name="user-trash-symbolic")
             del_btn.add_css_class("flat")
             del_btn.set_valign(Gtk.Align.CENTER)
-            del_btn.set_tooltip_text("Hapus dari daftar")
+            del_btn.set_tooltip_text(_tr("Remove from library"))
             del_btn.connect("clicked", lambda _b, gid=g["id"]: self._async_cmd({"cmd": "remove_game", "id": gid}, refresh_games=True))
 
             card.append(info)
@@ -1454,39 +1652,39 @@ class MainWindow(Adw.ApplicationWindow):
         self.cfg_switches: dict[str, Adw.SwitchRow] = {}
 
         def make_switch(grp: Adw.PreferencesGroup, key: str, title: str, subtitle: str) -> None:
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            row = Adw.SwitchRow(title=_gt_esc_amp(title), subtitle=_gt_esc_amp(subtitle))
             row.connect("notify::active", lambda r, _p, k=key: self._on_cfg_toggle(k, r.get_active()))
             self.cfg_switches[key] = row
             grp.add(row)
 
-        g1 = Adw.PreferencesGroup(title="Deteksi Otomatis")
-        make_switch(g1, "auto_mode_enabled", "Mode Game Otomatis", "Aktifkan booster seketika saat game terdeteksi.")
-        make_switch(g1, "auto_detect_any_exe", "Deteksi Semua File .exe (Wine/Proton)", "Otomatis kenali game Windows baru di luar helper sistem Wine.")
-        make_switch(g1, "auto_add_detected_exe", "Auto-Sortir .exe Baru ke Library", "Masukkan game .exe baru langsung ke tab Sortir Game.")
-        make_switch(g1, "niri_fullscreen_on_game", "Auto Fullscreen Niri", "Kirim aksi fullscreen-window ke jendela aktif saat Game Mode mulai.")
-        make_switch(g1, "notifications_enabled", "Notifikasi Desktop", "Tampilkan pemberitahuan saat berpindah mode.")
+        g1 = Adw.PreferencesGroup(title=_gt_esc_amp(_tr("Auto Detection")))
+        make_switch(g1, "auto_mode_enabled", _tr("Auto Game Mode"), _tr("Enable booster instantly when a game is detected."))
+        make_switch(g1, "auto_detect_any_exe", _tr("Detect All .exe Files (Wine/Proton)"), _tr("Automatically recognize new Windows games outside Wine system helpers."))
+        make_switch(g1, "auto_add_detected_exe", _tr("Auto-Sort New .exe to Library"), _tr("Add newly detected .exe games straight to the Game Library tab."))
+        make_switch(g1, "niri_fullscreen_on_game", "Auto Fullscreen Niri", _tr("Send fullscreen-window action to the active window when Game Mode starts."))
+        make_switch(g1, "notifications_enabled", "Notifikasi Desktop", _tr("Show notifications when switching modes."))
         root.append(g1)
 
-        g2 = Adw.PreferencesGroup(title="Optimasi CPU, GPU &amp; RAM/HDD (CachyOS)")
-        make_switch(g2, "power_profile_boost", "Boost Power Profile (CPU)", "Beralih ke performance (atau balanced jika CPU terbatas).")
+        g2 = Adw.PreferencesGroup(title=_gt_esc_amp("Optimasi CPU, GPU &amp; RAM/HDD (CachyOS)"))
+        make_switch(g2, "power_profile_boost", "Boost Power Profile (CPU)", _tr("Switch to performance (or balanced if CPU is limited)."))
         _gb_pro_attach_ui(g2)
-        make_switch(g2, "renice_bg_enabled", "Tahan Proses Latar Belakang Berat", "Set nice +12 &amp; HDD idle I/O untuk browser/Electron saat main (butuh Deep Boost).")
-        make_switch(g2, "boost_game_priority", "Prioritaskan Proses Game", "Set nice -5 &amp; prioritas I/O tinggi untuk proses game (butuh Deep Boost).")
-        make_switch(g2, "gpu_freq_boost", "Kunci Clock GPU Intel i915", "Naikkan gt_min_freq_mhz saat game agar FPS lebih stabil (butuh Deep Boost).")
-        make_switch(g2, "drop_caches_on_game", "Bersihkan Page Cache HDD Sekali", "Lakukan sync + drop_caches sebelum game jalan agar RAM lega (butuh Deep Boost).")
-        make_switch(g2, "zram_tune_enabled", "Optimasi ZRAM (swappiness=150)", "Kompres RAM dingin lebih cepat ke ZRAM untuk ruang tekstur game (butuh Deep Boost).")
-        make_switch(g2, "use_gamemoderun", "Gunakan gamemoderun Saat Launch", "Otomatis membungkus peluncuran game dengan GameMode.")
-        make_switch(g2, "mesa_glthread", "Aktifkan mesa_glthread=true", "Berguna untuk game OpenGL (seperti Minecraft) pada Intel HD 500.")
+        make_switch(g2, "renice_bg_enabled", _tr("Throttle Heavy Background Processes"), _tr("Set nice +12 &amp; HDD idle I/O for browsers/Electron while gaming (requires Deep Boost)."))
+        make_switch(g2, "boost_game_priority", _tr("Prioritize Game Processes"), _tr("Set nice -5 &amp; high I/O priority for game processes (requires Deep Boost)."))
+        make_switch(g2, "gpu_freq_boost", _tr("Lock Intel i915 GPU Clock"), _tr("Raise gt_min_freq_mhz while gaming for steadier FPS (requires Deep Boost)."))
+        make_switch(g2, "drop_caches_on_game", "Bersihkan Page Cache HDD Sekali", _tr("Run sync + drop_caches before launching a game to free RAM (requires Deep Boost)."))
+        make_switch(g2, "zram_tune_enabled", "Optimasi ZRAM (swappiness=150)", _tr("Compress cold RAM faster into ZRAM for game textures (requires Deep Boost)."))
+        make_switch(g2, "use_gamemoderun", _tr("Use gamemoderun on Launch"), _tr("Automatically wrap game launches with GameMode."))
+        make_switch(g2, "mesa_glthread", _tr("Enable mesa_glthread=true"), _tr("Helpful for OpenGL games (like Minecraft) on Intel HD 500."))
         root.append(g2)
 
         g3 = Adw.PreferencesGroup(
-            title="Daftar Proses &amp; Folder Scan",
-            description="Pisahkan dengan koma. Niri, iNiR, PipeWire, Tailscale, dan GameTools selalu dilindungi.",
+            title=_gt_esc_amp(_tr("Process &amp; Scan Folder List")),
+            description=_gt_esc_amp(_tr("Comma-separated. Niri, iNiR, PipeWire, Tailscale, and GameTools are always protected.")),
         )
         self.hogs_row = Adw.EntryRow(title="Background Hogs")
         self.dirs_row = Adw.EntryRow(title="Folder Scan .exe")
         self.svcs_row = Adw.EntryRow(title="Stop User Service (opsional)")
-        save_lists_btn = Gtk.Button(label="Simpan Daftar")
+        save_lists_btn = Gtk.Button(label=_tr("Save List"))
         save_lists_btn.add_css_class("suggested-action")
         save_lists_btn.set_margin_top(6)
         save_lists_btn.connect("clicked", self._save_lists)
@@ -1520,7 +1718,7 @@ class MainWindow(Adw.ApplicationWindow):
             "cmd": "update_config",
             "patch": {"bg_hog_names": hogs, "scan_dirs": dirs, "stop_user_services": svcs},
         })
-        self._set_toast("Daftar proses & folder scan disimpan.")
+        self._set_toast(_tr("Process & scan folder list saved."))
 
     def _build_tab_system(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
@@ -1531,27 +1729,18 @@ class MainWindow(Adw.ApplicationWindow):
         root.set_margin_start(16)
         root.set_margin_end(16)
 
-        self.sys_helper_lbl = Gtk.Label(label="Status sistem: memeriksa...", xalign=0, wrap=True)
+        self.sys_helper_lbl = Gtk.Label(label=_tr("System status: checking..."), xalign=0, wrap=True)
         self.sys_helper_lbl.add_css_class("gm-card")
         root.append(self.sys_helper_lbl)
 
         snippet = (
-            "// Masukkan 2 baris ini ke dalam blok binds { ... } di ~/.config/niri/config.kdl\n"
-            "Mod+G { spawn \"/usr/bin/game-booster-ctl\" \"toggle\"; }\n"
-            "Mod+Shift+G { spawn \"/usr/bin/game-booster\"; }\n\n"
-            "// Window rule mengambang (ditambahkan otomatis oleh game-booster-ctl integrate-niri)\n"
-            "window-rule {\n"
-            "    match app-id=\"id.yuda.GameBooster\"\n"
-            "    open-floating true\n"
-            "    default-column-width { fixed 960; }\n"
-            "    default-window-height { fixed 690; }\n"
-            "}"
+            _tr("// Add these 2 lines inside the binds { ... } block in ~/.config/niri/config.kdl\nMod+G { spawn \"/usr/bin/game-booster-ctl\" \"toggle\"; }\nMod+Shift+G { spawn \"/usr/bin/game-booster\"; }\n\n// Window rule mengambang (ditambahkan otomatis oleh game-booster-ctl integrate-niri)\nwindow-rule {\n    match app-id=\"id.yuda.GameBooster\"\n    open-floating true\n    default-column-width { fixed 960; }\n    default-window-height { fixed 690; }\n}")
         )
-        g_niri = Adw.PreferencesGroup(title="Integrasi Keybind &amp; Floating Window Niri")
+        g_niri = Adw.PreferencesGroup(title=_gt_esc_amp("Integrasi Keybind &amp; Floating Window Niri"))
         lbl_snip = Gtk.Label(label=snippet, xalign=0, wrap=True, selectable=True)
         lbl_snip.add_css_class("gm-log")
-        copy_btn = Gtk.Button(label="Salin Konfigurasi Niri")
-        copy_btn.connect("clicked", lambda *_: self._copy_text(snippet, "Konfigurasi Niri disalin!"))
+        copy_btn = Gtk.Button(label=_tr("Copy Niri Configuration"))
+        copy_btn.connect("clicked", lambda *_: self._copy_text(snippet, _tr("Niri configuration copied!")))
         g_niri.add(lbl_snip)
         root.append(g_niri)
         root.append(copy_btn)
@@ -1561,8 +1750,8 @@ class MainWindow(Adw.ApplicationWindow):
             "systemctl --user restart game-booster.service"
         )
         g_help = Adw.PreferencesGroup(
-            title="Aktifkan Deep Boost (Opsional: GPU i915, Renice, I/O HDD, ZRAM &amp; Cache)",
-            description="Jalankan di terminal fish untuk mengaktifkan helper root berizin terbatas:",
+            title=_gt_esc_amp(_tr("Enable Deep Boost (Optional: GPU i915, Renice, HDD I/O, ZRAM &amp; Cache)")),
+            description=_gt_esc_amp(_tr("Run in fish terminal to enable the limited-privilege root helper:")),
         )
         lbl_help = Gtk.Label(label=boost_cmd, xalign=0, selectable=True)
         lbl_help.add_css_class("gm-log")
@@ -1571,8 +1760,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         rm_cmd = "sudo pacman -Rns game-booster"
         g_rm = Adw.PreferencesGroup(
-            title="Hapus Software (Uninstall Bersih)",
-            description="Jalankan di terminal fish jika suatu saat ingin menghapus GameTools:",
+            title=_gt_esc_amp(_tr("Uninstall Software (Clean Removal)")),
+            description=_gt_esc_amp(_tr("Run in fish terminal if you ever want to uninstall GameTools:")),
         )
         lbl_rm = Gtk.Label(label=rm_cmd, xalign=0, selectable=True)
         lbl_rm.add_css_class("gm-log")
@@ -1599,8 +1788,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _apply_update(self, st: dict[str, Any], games_resp: dict[str, Any] | None) -> bool:
         if not st.get("ok"):
             self.status_pill.set_text("DAEMON OFFLINE")
-            self.hero_title.set_text("Daemon GameTools Tidak Terhubung")
-            self.hero_sub.set_text(st.get("error", "Menghubungkan ulang..."))
+            self.hero_title.set_text(_tr("GameTools Daemon Disconnected"))
+            self.hero_sub.set_text(st.get("error", _tr("Reconnecting...")))
             return False
 
         mode = st["mode"]
@@ -1617,31 +1806,31 @@ class MainWindow(Adw.ApplicationWindow):
             self.status_pill.add_css_class("gm-pill-game")
             self.hero_card.add_css_class("gm-card-active")
             gname = active_game["name"] if active_game else "Manual Boost"
-            tag = "Otomatis" if st.get("auto_active") else "Manual"
-            self.hero_title.set_text(f"Game Mode Aktif ({tag}) — {gname}")
-            self.hero_sub.set_text("CPU, RAM/ZRAM, dan GPU difokuskan untuk game. Keluar game akan mengembalikan sistem otomatis.")
-            self.quick_toggle_btn.set_label("Matikan Game Mode")
+            tag = _tr("Auto") if st.get("auto_active") else "Manual"
+            self.hero_title.set_text(_trf("Game Mode Active ({tag}) — {gname}", tag=tag, gname=gname))
+            self.hero_sub.set_text(_tr("CPU, RAM/ZRAM, and GPU are focused on gaming. Exiting the game restores the system automatically."))
+            self.quick_toggle_btn.set_label(_tr("Disable Game Mode"))
         elif mode == "coding":
             self.status_pill.set_text("CODING & SERVER")
             self.status_pill.add_css_class("gm-pill-coding")
             self.hero_card.remove_css_class("gm-card-active")
             self.hero_title.set_text("Mode Coding & Server")
-            self.hero_sub.set_text("Balanced profile untuk terminal, VSCodium, dan service latar belakang tetap stabil.")
-            self.quick_toggle_btn.set_label("Aktifkan Game Mode")
+            self.hero_sub.set_text(_tr("Balanced profile keeps terminals, VSCodium, and background services steady."))
+            self.quick_toggle_btn.set_label(_tr("Enable Game Mode"))
         elif mode == "media":
-            self.status_pill.set_text("MEDIA / HEMAT")
+            self.status_pill.set_text(_tr("MEDIA / SAVER"))
             self.status_pill.add_css_class("gm-pill-media")
             self.hero_card.remove_css_class("gm-card-active")
-            self.hero_title.set_text("Mode Nonton / Hemat Daya")
-            self.hero_sub.set_text("Power-saver aktif agar laptop adem & senyap saat memutar video.")
-            self.quick_toggle_btn.set_label("Aktifkan Game Mode")
+            self.hero_title.set_text(_tr("Media / Power-Saver Mode"))
+            self.hero_sub.set_text(_tr("Power-saver active to keep the laptop cool & quiet while playing media."))
+            self.quick_toggle_btn.set_label(_tr("Enable Game Mode"))
         else:
             self.status_pill.set_text("BALANCED")
             self.status_pill.add_css_class("gm-pill-idle")
             self.hero_card.remove_css_class("gm-card-active")
-            self.hero_title.set_text("GameTools — Siaga Otomatis")
-            self.hero_sub.set_text("Membuka game terdaftar atau file .exe Wine/Proton akan memicu Game Mode seketika.")
-            self.quick_toggle_btn.set_label("Aktifkan Game Mode")
+            self.hero_title.set_text(_tr("GameTools — Auto Standby"))
+            self.hero_sub.set_text(_tr("Opening a registered game or Wine/Proton .exe triggers Game Mode automatically."))
+            self.quick_toggle_btn.set_label(_tr("Enable Game Mode"))
 
         for key, btn in self.mode_buttons.items():
             for cls in ("gm-mode-selected-game", "gm-mode-selected-coding", "gm-mode-selected-media", "gm-mode-selected-idle"):
@@ -1660,10 +1849,10 @@ class MainWindow(Adw.ApplicationWindow):
         gpu_sub2 = "Sensor: i915 RC6" if m["gpu_mode"] == "rc6" else ("Sensor: Clock" if m["gpu_mode"] == "clk" else "i915 N/A")
         self.gpu_gauge.update_data(m["gpu_pct"], f"{m['gpu_cur_mhz']} / {m['gpu_max_mhz']} MHz", gpu_sub2)
 
-        self.stat_bg_tuned.set_text(f"{br['tuned_bg_count']} proses")
+        self.stat_bg_tuned.set_text(_trf("{count} process(es)", count=br["tuned_bg_count"]))
         self.stat_cache.set_text(f"+{br['freed_cache_mb']:.0f} MB")
-        self.stat_gpu_clk.set_text("AKTIF" if br["gpu_boosted"] else "Normal")
-        self.stat_helper.set_text("AKTIF" if br["helper_ok"] else "Nonaktif")
+        self.stat_gpu_clk.set_text(_tr("ACTIVE") if br["gpu_boosted"] else "Normal")
+        self.stat_helper.set_text(_tr("ACTIVE") if br["helper_ok"] else _tr("Inactive"))
 
         run_sig = tuple(sorted(f"{g['id']}:{int(g['rss_mb'])}" for g in running))
         new_run_ids = {g["id"] for g in running}
@@ -1672,7 +1861,7 @@ class MainWindow(Adw.ApplicationWindow):
             while (ch := self.running_box.get_first_child()) is not None:
                 self.running_box.remove(ch)
             if not running:
-                lbl = Gtk.Label(label="Belum ada proses game yang sedang berjalan.", xalign=0)
+                lbl = Gtk.Label(label=_tr("No game processes are currently running."), xalign=0)
                 lbl.add_css_class("gm-dim")
                 self.running_box.append(lbl)
             else:
@@ -1682,7 +1871,7 @@ class MainWindow(Adw.ApplicationWindow):
                         label=f"{g['name']}  •  {g['category'].upper()}  •  RAM {g['rss_mb']:.0f} MB  •  PID {', '.join(map(str, g['pids'][:3]))}",
                         xalign=0, hexpand=True,
                     )
-                    kbtn = Gtk.Button(label="Tutup Game")
+                    kbtn = Gtk.Button(label=_tr("Close Game"))
                     kbtn.add_css_class("destructive-action")
                     kbtn.connect("clicked", lambda _b, gid=g["id"]: self._async_cmd({"cmd": "kill_game", "id": gid}))
                     row.append(txt)
@@ -1703,10 +1892,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.log_label.set_text("\n".join(br["last_actions"][-10:]))
 
         self.sys_helper_lbl.set_text(
-            f"Power Profiles tersedia: {', '.join(br['power_profiles_available']) or 'tidak terdeteksi'}\n"
-            f"GameMode (gamemoderun): {'TERSEDIA' if br['gamemoded_ok'] else 'Belum terpasang'}\n"
-            f"ZRAM terdeteksi: {'YA' if m['has_zram'] else 'Tidak'}\n"
-            f"Deep Boost Helper: {'AKTIF (Renice / GPU / ZRAM / Cache full reversible)' if br['helper_ok'] else 'BELUM AKTIF — jalankan perintah Deep Boost di bawah'}"
+            _trf("Available Power Profiles: {pp}\nGameMode (gamemoderun): {gm}\nZRAM detected: {zr}\nDeep Boost Helper: {hb}", pp=(", ".join(br["power_profiles_available"]) or _tr("not detected")), gm=(_tr("AVAILABLE") if br["gamemoded_ok"] else _tr("Not installed")), zr=(_tr("YES") if m["has_zram"] else _tr("No")), hb=(_tr("ACTIVE (Renice / GPU / ZRAM / Cache fully reversible)") if br["helper_ok"] else _tr("INACTIVE — run the Deep Boost command below")))
         )
 
         need_lib_render = False

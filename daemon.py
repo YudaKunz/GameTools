@@ -6,6 +6,29 @@ Ringan, Python stdlib murni (<15 MB RAM).
 
 from __future__ import annotations
 
+try:
+    import gt_i18n as _i18n
+except ImportError:
+    import os as _gt_os, sys as _gt_sys
+    for _gt_p in ("/usr/lib/game-booster", _gt_os.path.dirname(_gt_os.path.abspath(__file__))):
+        if _gt_p not in _gt_sys.path:
+            _gt_sys.path.insert(0, _gt_p)
+    try:
+        import gt_i18n as _i18n
+    except ImportError:
+        class _GtFallbackI18n:
+            SUPPORTED_LANGS = ("auto", "en", "id")
+            detect_system_lang = staticmethod(lambda: "en")
+            get_configured_lang = staticmethod(lambda: "auto")
+            get_lang = staticmethod(lambda: "en")
+            set_configured_lang = staticmethod(lambda c: c)
+            tr = staticmethod(lambda s: s)
+            trf = staticmethod(lambda s, **kw: s.format(**kw))
+        _i18n = _GtFallbackI18n()
+_tr = _i18n.tr
+_trf = _i18n.trf
+
+
 import copy
 import json
 import os
@@ -751,7 +774,7 @@ class GameBoosterDaemon:
         self._restore_crash_state()
 
         self.metrics: dict[str, Any] = self.monitor.sample(self._get_power_profile(), self.has_zram)
-        self._log("GameTools daemon siap. Deep Boost Helper: " + ("AKTIF" if self.helper_ok else "nonaktif (mode aman)"))
+        self._log("GameTools daemon siap. Deep Boost Helper: " + (_tr("ACTIVE") if self.helper_ok else _tr("inactive (safe mode)")))
 
     def _log(self, msg: str) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -800,7 +823,7 @@ class GameBoosterDaemon:
                 old = json.loads(STATE_FILE.read_text(encoding="utf-8"))
                 if isinstance(old, dict):
                     self.saved_state.update(old)
-                    self._log("Memulihkan state sesi sebelumnya (rollback aman)...")
+                    self._log(_tr("Restoring previous session state (safe rollback)..."))
                     self._rollback_locked()
             except (OSError, json.JSONDecodeError):
                 STATE_FILE.unlink(missing_ok=True)
@@ -1029,7 +1052,7 @@ class GameBoosterDaemon:
                     known_exes.add(exe_low)
                     changed_library = True
                     gid = new_game["id"]
-                    self._log(f"Auto-sortir game .exe baru: {nice_name} ({exe_low})")
+                    self._log(_trf("Auto-sorted new .exe game: {nice_name} ({exe_low})", nice_name=nice_name, exe_low=exe_low))
                 else:
                     gid = f"ephemeral-{exe_low}"
 
@@ -1087,7 +1110,7 @@ class GameBoosterDaemon:
             self.saved_state["power_profile"] = self._get_power_profile()
         if self.config.get("power_profile_boost", True):
             self._set_power_profile("performance")
-            self._log("Power profile -> performance (CPU burst siap)")
+            self._log(_tr("Power profile -> performance (CPU burst ready)"))
 
         if self.config.get("drop_caches_on_game", True) and self.helper_ok and self.saved_state["freed_cache_mb"] == 0.0:
             before = self._get_free_mem_mb()
@@ -1096,7 +1119,7 @@ class GameBoosterDaemon:
                 after = self._get_free_mem_mb()
                 freed = max(0.0, round(after - before, 1))
                 self.saved_state["freed_cache_mb"] = freed
-                self._log(f"Page cache HDD dibersihkan (+{freed} MB RAM lega)")
+                self._log(_trf("HDD page cache cleared (+{freed} MB RAM freed)", freed=freed))
 
         if self.config.get("zram_tune_enabled", True) and self.has_zram and self.helper_ok and not self.saved_state["zram_tuned"]:
             orig_sw = read_text("/proc/sys/vm/swappiness", "60")
@@ -1110,7 +1133,7 @@ class GameBoosterDaemon:
         if self.config.get("gpu_freq_boost", True) and self.helper_ok and not self.saved_state["gpu_boosted"]:
             if self._call_helper("gpu-boost", "on"):
                 self.saved_state["gpu_boosted"] = True
-                self._log("GPU Intel i915 clock floor dinaikkan ke mode gaming")
+                self._log(_tr("Intel i915 GPU clock floor raised to gaming mode"))
 
         for svc in self.config.get("stop_user_services", []):
             svc = svc.strip()
@@ -1213,7 +1236,7 @@ class GameBoosterDaemon:
 
         if prev == "game" and target_mode != "game":
             self._rollback_locked()
-            self._log("Rollback Game Mode selesai — sistem kembali normal.")
+            self._log(_tr("Game Mode rollback complete — system back to normal."))
 
         if target_mode == "game":
             procs = self._iter_processes()
@@ -1221,28 +1244,28 @@ class GameBoosterDaemon:
             self.mode = "game"
             self.auto_active = not manual
             self._apply_game_boost(game_pids, procs)
-            msg = f"Game Mode AKTIF ({reason})" if reason else "Game Mode AKTIF"
-            self._notify("GameTools Aktif", msg)
+            msg = _trf("Game Mode ACTIVE ({reason})", reason=reason) if reason else _tr("Game Mode ACTIVE")
+            self._notify(_tr("GameTools Active"), msg)
         elif target_mode == "coding":
             self.mode = "coding"
             self.auto_active = False
             self._set_power_profile("balanced")
             self._log("Berpindah ke Mode Coding & Server (Balanced)")
-            self._notify("GameTools", "Mode Coding & Server aktif")
+            self._notify("GameTools", _tr("Coding & Server mode active"))
         elif target_mode == "media":
             self.mode = "media"
             self.auto_active = False
             self._set_power_profile("power-saver")
-            self._log("Berpindah ke Mode Nonton / Hemat Daya")
-            self._notify("GameTools", "Mode Nonton (adem & senyap) aktif")
+            self._log(_tr("Switching to Media / Power-Saver mode"))
+            self._notify("GameTools", _tr("Media mode (cool & quiet) active"))
         else:
             self.mode = "idle"
             self.auto_active = False
             self.active_game_id = None
             if prev != "idle":
                 self._set_power_profile("balanced")
-                self._log("Kembali ke Mode Balanced (Normal)")
-                self._notify("GameTools", "Kembali ke Mode Balanced")
+                self._log(_tr("Returning to Balanced (Normal) mode"))
+                self._notify("GameTools", _tr("Returned to Balanced mode"))
 
     def scan_games_locked(self) -> tuple[int, int]:
         t0 = time.monotonic()
@@ -1482,7 +1505,7 @@ class GameBoosterDaemon:
                 seen_game_dirs.add(ckey)
                 best_exe = _gb_find_best_exe(cpath, ignored, max_depth=5, min_score=1)
                 if best_exe is None:
-                    self._log(f"Lewati Steam folder tanpa .exe valid: {cname}")
+                    self._log(_trf("Skipping Steam folder without valid .exe: {cname}", cname=cname))
                     continue
                 exe_low = best_exe.name.lower()
                 patterns = [f"steamapps/common/{cname.lower()}"]
@@ -1538,7 +1561,7 @@ class GameBoosterDaemon:
                 seen_game_dirs.add(ckey)
                 best_exe = _gb_find_best_exe(cpath, ignored, max_depth=5, min_score=25)
                 if best_exe is None:
-                    self._log(f"Lewati folder Games tanpa .exe valid: {cname}")
+                    self._log(_trf("Skipping Games folder without valid .exe: {cname}", cname=cname))
                     continue
                 exe_low = best_exe.name.lower()
                 add_unique({
@@ -1659,14 +1682,14 @@ class GameBoosterDaemon:
 
         elapsed = time.monotonic() - t0
         self._log(
-            f"Pemindaian akurat selesai ({elapsed:.1f}s): +{added} baru, -{removed} sampah (total {len(self.games)})."
+            _trf("Accurate scan complete ({elapsed:.1f}s): +{added} new, -{removed} removed (total {total}).", elapsed=elapsed, added=added, removed=removed, total=len(self.games))
         )
         return added, len(self.games)
 
     def launch_game_locked(self, gid: str) -> tuple[bool, str]:
         game = next((g for g in self.games if g["id"] == gid), None)
         if game is None:
-            return False, "Game tidak ditemukan."
+            return False, _tr("Game not found.")
 
         cmd_str = (game.get("launch_cmd") or "").strip()
         exec_path = (game.get("exec_path") or "").strip()
@@ -1677,16 +1700,16 @@ class GameBoosterDaemon:
         elif exec_path:
             ep = Path(os.path.expanduser(exec_path))
             if not ep.exists():
-                return False, f"File tidak ditemukan: {ep}"
+                return False, _trf("File not found: {ep}", ep=ep)
             cwd = str(ep.parent)
             if ep.suffix.lower() == ".exe":
                 if shutil.which("wine") is None:
-                    return False, "Wine tidak terinstal untuk menjalankan file .exe ini."
+                    return False, _tr("Wine is not installed to run this .exe file.")
                 args = ["wine", str(ep)]
             else:
                 args = [str(ep)]
         else:
-            return False, "Game ini belum memiliki perintah atau file executable."
+            return False, _tr("This game has no command or executable configured yet.")
 
         env = os.environ.copy()
         if self.config.get("mesa_glthread", False):
@@ -1710,10 +1733,10 @@ class GameBoosterDaemon:
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, start_new_session=True,
             )
-            self._log(f"Menjalankan game: {game['name']}")
-            return True, f"Menjalankan {game['name']}"
+            self._log(_trf("Launching game: {name}", name=game["name"]))
+            return True, _trf("Launching {name}", name=game["name"])
         except OSError as exc:
-            return False, f"Gagal menjalankan: {exc}"
+            return False, _trf("Failed to launch: {exc}", exc=exc)
 
     def monitor_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -1788,7 +1811,7 @@ class GameBoosterDaemon:
             if cmd == "set_mode":
                 target = str(req.get("mode", "idle"))
                 if target not in ("idle", "game", "coding", "media"):
-                    return {"ok": False, "error": "Mode tidak valid"}
+                    return {"ok": False, "error": _tr("Invalid mode")}
                 self.set_mode_locked(target, manual=bool(req.get("manual", True)), reason="Manual Switch")
                 return {"ok": True, "mode": self.mode}
 
@@ -1804,13 +1827,13 @@ class GameBoosterDaemon:
                 if isinstance(patch, dict):
                     self.config.update(patch)
                     self._save_config()
-                    self._log("Pengaturan Booster diperbarui.")
+                    self._log(_tr("Booster settings updated."))
                 return {"ok": True, "config": self.config}
 
             if cmd == "add_game":
                 g = req.get("game", {})
                 if not isinstance(g, dict) or not g.get("name"):
-                    return {"ok": False, "error": "Nama game wajib diisi."}
+                    return {"ok": False, "error": _tr("Game name is required.")}
                 exe_name = (g.get("exe_name") or "").strip().lower()
                 exec_path = (g.get("exec_path") or "").strip()
                 if not exe_name and exec_path.lower().endswith(".exe"):
@@ -1836,7 +1859,7 @@ class GameBoosterDaemon:
                 }
                 self.games.append(item)
                 self._save_games()
-                self._log(f"Game ditambahkan manual: {item['name']}")
+                self._log(_trf("Game added manually: {name}", name=item["name"]))
                 return {"ok": True, "game": item}
 
             if cmd == "update_game":
@@ -1847,7 +1870,7 @@ class GameBoosterDaemon:
                         g.update(patch)
                         self._save_games()
                         return {"ok": True}
-                return {"ok": False, "error": "Game tidak ditemukan"}
+                return {"ok": False, "error": _tr("Game not found")}
 
             if cmd == "remove_game":
                 gid = req.get("id")
@@ -1855,9 +1878,9 @@ class GameBoosterDaemon:
                 self.games = [g for g in self.games if g["id"] != gid]
                 if len(self.games) < before:
                     self._save_games()
-                    self._log(f"Game dihapus dari daftar ({gid}).")
+                    self._log(_trf("Game removed from library ({gid}).", gid=gid))
                     return {"ok": True}
-                return {"ok": False, "error": "Game tidak ditemukan"}
+                return {"ok": False, "error": _tr("Game not found")}
 
             if cmd == "scan_games":
                 added, total = self.scan_games_locked()
@@ -1878,17 +1901,17 @@ class GameBoosterDaemon:
                             killed += 1
                         except OSError:
                             pass
-                    self._log(f"Mengirim SIGTERM ke {target['name']} ({killed} proses).")
+                    self._log(_trf("Sending SIGTERM to {name} ({killed} process(es)).", name=target["name"], killed=killed))
                 return {"ok": True, "killed": killed}
 
             if cmd == "rollback":
                 self.set_mode_locked("idle", manual=True)
                 self._rollback_locked()
                 self.helper_ok = self._check_helper()
-                self._log("Semua pengaturan sistem dikembalikan ke default.")
+                self._log(_tr("All system settings restored to defaults."))
                 return {"ok": True}
 
-            return {"ok": False, "error": f"Perintah tidak dikenal: {cmd}"}
+            return {"ok": False, "error": _trf("Unknown command: {cmd}", cmd=cmd)}
 
     def _client_worker(self, conn: socket.socket) -> None:
         try:
@@ -2073,7 +2096,7 @@ def _gbp_install_daemon_hooks() -> None:
                         return " ".join(ln.split(":", 1)[1].split())
             except OSError:
                 pass
-        return _pf.processor() or "CPU Tidak Diketahui"
+        return _pf.processor() or _tr("Unknown CPU")
 
     def _read_cpu_clocks() -> dict:
         out = {
@@ -2136,7 +2159,7 @@ def _gbp_install_daemon_hooks() -> None:
         out = {
             "supported": False,
             "vendor": "unsupported",
-            "model": "GPU Tidak Terdeteksi",
+            "model": _tr("GPU Not Detected"),
             "min": None,
             "cur": None,
             "act": None,
@@ -2230,8 +2253,10 @@ def _gbp_install_daemon_hooks() -> None:
 
     def _read_oc_caps_cached(force: bool = False) -> dict:
         now = _time.monotonic()
-        if not force and now - runtime["oc_cache_ts"] < 10.0 and runtime["oc_cache"]:
-            return runtime["oc_cache"]
+        cache = runtime["oc_cache"]
+        ttl = 30.0 if (not cache or cache.get("_fallback")) else 300.0
+        if not force and cache and now - runtime["oc_cache_ts"] < ttl:
+            return cache
         rc, out, _ = _run(["sudo", "-n", helper_bin, "oc-info"], timeout=4)
         if rc == 0 and out:
             try:
@@ -2247,6 +2272,7 @@ def _gbp_install_daemon_hooks() -> None:
         hw_sig = f"{cpu_c['model']}|{cpu_c['hw_min']}-{cpu_c['hw_max']}|{gpu_c['model']}|{gpu_c['rpn']}-{gpu_c['rp0']}"
         fallback = {
             "ok": True,
+            "_fallback": True,
             "hw_sig": hw_sig,
             "cpu": {
                 "supported": cpu_c["supported"],
@@ -2566,7 +2592,7 @@ def _gbp_install_daemon_hooks() -> None:
             low_err = err.lower()
             if "password" in low_err or "not allowed" in low_err:
                 runtime["sudo_pro_ok"] = False
-                runtime["last_error"] = "Perlu izin sudoers untuk cpu-freq-cap"
+                runtime["last_error"] = _tr("Sudoers permission required for cpu-freq-cap")
             else:
                 runtime["last_error"] = err[:120]
 
@@ -2603,7 +2629,7 @@ def _gbp_install_daemon_hooks() -> None:
                 low_err = err.lower()
                 if "password" in low_err or "not allowed" in low_err:
                     runtime["sudo_pro_ok"] = False
-                    runtime["last_error"] = "Perlu izin sudoers untuk force-perf"
+                    runtime["last_error"] = _tr("Sudoers permission required for force-perf")
                 else:
                     runtime["last_error"] = err[:120]
                 _run(["sudo", "-n", helper_bin, "gpu-boost", "on" if gmhz > 0 else "off"], timeout=5)
@@ -2611,10 +2637,30 @@ def _gbp_install_daemon_hooks() -> None:
             _pause_user_services(cfg)
             was = runtime["in_game"]
             runtime["in_game"] = True
+            runtime["last_enter_ts"] = _time.monotonic()
+            if self_obj is not None and hasattr(self_obj, "_cached_pp_ts"):
+                self_obj._cached_pp_ts = 0.0
             if is_transition and not was:
+                runtime["oc_cache_ts"] = 0.0
+                runtime["gamemoded_cache_ts"] = 0.0
+                pwr = _read_power_supply()
+                gm = _detect_gamemoded_status()
+                runtime["power_source"] = pwr["source"]
+                runtime["gamemoded_conflict"] = bool(gm["conflict"])
+                warn_parts: list[str] = []
+                if pwr["on_battery"]:
+                    pct_txt = f" ({pwr['battery_pct']}%)" if pwr["battery_pct"] is not None else ""
+                    warn_parts.append(_trf("Battery Mode{pct_txt}: plug in charger to prevent PL1/MHz throttling", pct_txt=pct_txt))
+                if gm["conflict"]:
+                    warn_parts.append(_tr("gamemoded is running concurrently (governor/nice conflict risk)"))
+                if warn_parts and self_obj is not None and hasattr(self_obj, "_log"):
+                    self_obj._log(_tr("Warning: ") + " | ".join(warn_parts))
                 ct = f"{cmin or 'auto'}-{cmax or 'max'}" if cfg.get("cpu_freq_enabled") else "auto"
                 oc_txt = " • MaxBoost ON" if oc == "1" else ""
-                _notify("GameTools Aktif", f"CPU: {ct} MHz • GPU floor: {gmhz if gmhz > 0 else 'Dinamis'} MHz{oc_txt}.")
+                body = _trf("CPU: {ct} MHz • GPU floor: {gmhz} MHz{oc_txt}.", ct=ct, gmhz=(gmhz if gmhz > 0 else _tr("Dynamic")), oc_txt=oc_txt)
+                if warn_parts:
+                    body += "\n" + " • ".join(warn_parts)
+                _notify(_tr("GameTools Active"), body)
 
     def _exit_game(self_obj, is_transition: bool = False) -> None:
         with state_lock:
@@ -2627,7 +2673,26 @@ def _gbp_install_daemon_hooks() -> None:
                     runtime["sudo_pro_ok"] = False
             if not cfg.get("apply_cpu_on_idle", False):
                 _apply_cpu_cap_direct(0, 0)
+            target_pp = runtime.pop("saved_pp", None)
+            if self_obj is not None:
+                pp_avail = list(getattr(self_obj, "power_profiles_available", []) or [])
+                if not target_pp and hasattr(self_obj, "saved_state"):
+                    ss_pp = (self_obj.saved_state or {}).get("power_profile")
+                    if ss_pp in ("balanced", "power-saver"):
+                        target_pp = ss_pp
+                if target_pp in ("balanced", "power-saver") and target_pp in pp_avail:
+                    if hasattr(self_obj, "_get_power_profile") and hasattr(self_obj, "_set_power_profile"):
+                        if self_obj._get_power_profile(force=True) != target_pp:
+                            self_obj._set_power_profile(target_pp)
+                if hasattr(self_obj, "_cached_pp_ts"):
+                    self_obj._cached_pp_ts = 0.0
             _restore_user_services()
+            if is_transition or was:
+                runtime["oc_cache_ts"] = 0.0
+            runtime["gamemoded_conflict"] = False
+            runtime["power_source"] = None
+            runtime["gpu_floor_mhz"] = None
+            runtime["last_enter_ts"] = 0.0
             runtime["in_game"] = False
             runtime["thermal_state"] = "normal"
             runtime["hot_ticks"] = 0
@@ -2637,7 +2702,7 @@ def _gbp_install_daemon_hooks() -> None:
             runtime["gpu_floor_mhz"] = None
             runtime["oc_cache_ts"] = 0.0
             if is_transition and was:
-                _notify("GameTools Normal", "CPU, GPU, RAPL, EPB, ananicy & service dikembalikan.")
+                _notify("GameTools Normal", _tr("CPU, GPU, RAPL, EPB, ananicy & services restored."))
 
     def _thermal_tick(cfg: dict) -> None:
         if not cfg.get("thermal_guard_enabled", True):
@@ -2661,7 +2726,7 @@ def _gbp_install_daemon_hooks() -> None:
                 _run(["sudo", "-n", helper_bin, "cpu-freq-cap", "0", "0"], timeout=4)
                 runtime["thermal_state"] = "capped_dynamic"
                 runtime["hot_ticks"] = 0
-                _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — CPU/GPU/RAPL dilepas ke dinamis.")
+                _notify(_tr("Thermal Guard Active"), _trf("Temp {temp:.0f}°C — CPU/GPU/RAPL released to dynamic.", temp=temp))
         elif temp >= lim and runtime["thermal_state"] == "normal":
             runtime["hot_ticks"] += 1
             runtime["cool_ticks"] = 0
@@ -2671,7 +2736,7 @@ def _gbp_install_daemon_hooks() -> None:
                     _run(["sudo", "-n", helper_bin, "gpu-temp-cap", str(mid_gpu)], timeout=4)
                 runtime["thermal_state"] = "capped_450"
                 runtime["hot_ticks"] = 0
-                _notify("Thermal Guard Aktif", f"Suhu {temp:.0f}°C — RAPL dikembalikan & GPU diturunkan.")
+                _notify(_tr("Thermal Guard Active"), _trf("Temp {temp:.0f}°C — RAPL restored & GPU lowered.", temp=temp))
         elif temp <= lim - 9.0 and runtime["thermal_state"] != "normal":
             runtime["cool_ticks"] += 1
             runtime["hot_ticks"] = 0
@@ -2679,10 +2744,99 @@ def _gbp_install_daemon_hooks() -> None:
                 runtime["thermal_state"] = "normal"
                 runtime["cool_ticks"] = 0
                 _enter_game(None, is_transition=False)
-                _notify("Thermal Guard Pulih", f"Suhu {temp:.0f}°C — profil gaming dipulihkan.")
+                _notify(_tr("Thermal Guard Recovered"), _trf("Temp {temp:.0f}°C — gaming profile restored.", temp=temp))
         else:
             runtime["hot_ticks"] = 0
             runtime["cool_ticks"] = 0
+
+    def _read_power_supply() -> dict:
+        base = _P("/sys/class/power_supply")
+        has_battery = False
+        has_mains = False
+        ac_online: bool | None = None
+        battery_pct: int | None = None
+        battery_status = ""
+        if base.is_dir():
+            for entry in sorted(base.iterdir()):
+                if not entry.is_dir():
+                    continue
+                if _read_first_line(str(entry / "scope")).lower() == "device":
+                    continue
+                ptype = _read_first_line(str(entry / "type")).lower()
+                if ptype in ("mains", "usb", "usb_c", "usb_pd", "usb_cdp", "usb_dcp", "usb_aca"):
+                    has_mains = True
+                    raw_on = _read_first_line(str(entry / "online"))
+                    if raw_on == "1":
+                        ac_online = True
+                    elif raw_on == "0" and ac_online is None:
+                        ac_online = False
+                elif ptype == "battery":
+                    has_battery = True
+                    raw_cap = _read_first_line(str(entry / "capacity"))
+                    if raw_cap.isdigit() and battery_pct is None:
+                        battery_pct = int(raw_cap)
+                    st = _read_first_line(str(entry / "status"))
+                    if st and not battery_status:
+                        battery_status = st
+        if ac_online is None and has_battery and battery_status:
+            ac_online = battery_status.lower() in ("charging", "full", "not charging")
+        source = "desktop"
+        if has_battery or has_mains:
+            if ac_online is True:
+                source = "ac"
+            elif ac_online is False:
+                source = "battery"
+            else:
+                source = "unknown"
+        return {
+            "source": source,
+            "ac_online": ac_online,
+            "on_battery": (source == "battery"),
+            "has_battery": has_battery,
+            "battery_pct": battery_pct,
+            "battery_status": battery_status,
+        }
+
+    def _detect_gamemoded_status() -> dict:
+        import shutil as _sh
+        now = _time.monotonic()
+        cached = runtime.get("gamemoded_cache")
+        if cached and now - runtime.get("gamemoded_cache_ts", 0.0) < 5.0:
+            return cached
+        daemon_running = False
+        try:
+            for ent in _P("/proc").iterdir():
+                if not ent.name.isdigit():
+                    continue
+                try:
+                    comm = (ent / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+                except OSError:
+                    continue
+                if comm == "gamemoded":
+                    daemon_running = True
+                    break
+        except OSError:
+            pass
+        state = "off"
+        if daemon_running:
+            gm_bin = _sh.which("gamemoded")
+            if gm_bin:
+                rc, out, _ = _run([gm_bin, "-s"], timeout=2)
+                low = (out or "").strip().lower()
+                if rc == 0 and "is active" in low and "inactive" not in low:
+                    state = "active"
+                else:
+                    state = "standby"
+            else:
+                state = "standby"
+        info = {
+            "daemon_running": daemon_running,
+            "state": state,
+            "conflict": (state == "active"),
+        }
+        runtime["gamemoded_cache"] = info
+        runtime["gamemoded_cache_ts"] = now
+        return info
 
     def _build_status(self_obj=None) -> dict:
         cfg = _load_cfg(self_obj)
@@ -2690,10 +2844,23 @@ def _gbp_install_daemon_hooks() -> None:
         rc_an, _, _ = _run(["systemctl", "is-active", "--quiet", "ananicy-cpp"], timeout=2)
         rc_ls, _, _ = _run(["systemctl", "--user", "is-active", "--quiet", "localsearch-3.service"], timeout=2)
         rc_au, _, _ = _run(["systemctl", "--user", "is-enabled", "--quiet", "game-booster.service"], timeout=2)
+        pwr = _read_power_supply()
+        gm = _detect_gamemoded_status()
+        ppc_avail = list(getattr(self_obj, "power_profiles_available", []) or []) if self_obj is not None else []
+        warnings: list[str] = []
+        if pwr["on_battery"]:
+            pct_txt = f" ({pwr['battery_pct']}%)" if pwr["battery_pct"] is not None else ""
+            warnings.append(_trf("Battery Mode{pct_txt}: plug in charger to prevent PL1 & MHz throttling.", pct_txt=pct_txt))
+        if gm["conflict"]:
+            warnings.append(_tr("Conflict detected: gamemoded is running concurrently with GameTools."))
         return {
             "ok": True,
             "cfg": cfg,
             "live": {
+                "power": pwr,
+                "gamemoded": gm,
+                "power_profiles_available": ppc_avail,
+                "warnings": warnings,
                 "cpu": _read_cpu_clocks(),
                 "gpu": _read_gpu_clocks(),
                 "rapl": caps.get("rapl") or {},
@@ -2715,6 +2882,43 @@ def _gbp_install_daemon_hooks() -> None:
             },
         }
 
+    def _needs_perf_reapply(cfg: dict) -> bool:
+        if runtime["thermal_state"] != "normal":
+            return False
+        if cfg.get("force_perf_enabled", True) or cfg.get("oc_sustained_boost", False):
+            gov = _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+            if gov and gov != "performance":
+                return True
+        if cfg.get("cpu_freq_enabled", False):
+            cmin = int(cfg.get("cpu_min_mhz", 0) or 0)
+            cmax = int(cfg.get("cpu_max_mhz", 0) or 0)
+            if cmin > 0 or cmax > 0:
+                s_hmin = _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq")
+                s_hmax = _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+                s_cmin = _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq")
+                s_cmax = _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")
+                hmin = int(s_hmin) // 1000 if s_hmin.isdigit() else 0
+                hmax = int(s_hmax) // 1000 if s_hmax.isdigit() else 0
+                cur_mn = int(s_cmin) // 1000 if s_cmin.isdigit() else None
+                cur_mx = int(s_cmax) // 1000 if s_cmax.isdigit() else None
+                exp_min = max(hmin, min(cmin, hmax)) if (cmin > 0 and hmax > 0) else hmin
+                exp_max = max(hmin, min(cmax, hmax)) if (cmax > 0 and hmax > 0) else hmax
+                if exp_max > 0 and exp_min > exp_max:
+                    exp_min = exp_max
+                if exp_min > 0 and cur_mn is not None and abs(cur_mn - exp_min) > 100:
+                    return True
+                if exp_max > 0 and cur_mx is not None and abs(cur_mx - exp_max) > 100:
+                    return True
+        if cfg.get("gpu_freq_boost", False):
+            gtgt = int(runtime.get("gpu_floor_mhz") or cfg.get("gpu_target_mhz", 0) or 0)
+            gcache = (runtime["oc_cache"].get("gpu") or {})
+            if gtgt > 0 and gcache.get("vendor") == "intel_i915" and gcache.get("dir"):
+                gpfx = gcache.get("prefix") or "gt_"
+                s_gmin = _read_first_line(f"{gcache['dir']}/{gpfx}min_freq_mhz")
+                if s_gmin.isdigit() and abs(int(s_gmin) - gtgt) > 10:
+                    return True
+        return False
+
     def _watchdog(self_obj) -> None:
         _sanitize_main_config()
         _load_cfg(self_obj)
@@ -2724,15 +2928,35 @@ def _gbp_install_daemon_hooks() -> None:
             cur_mode = getattr(self_obj, "mode", "idle")
             now = _time.monotonic()
             if cur_mode == "game" and last_mode != "game":
-                _enter_game(self_obj, is_transition=True)
+                if not runtime["in_game"] and now - runtime.get("last_enter_ts", 0.0) >= 3.0:
+                    _enter_game(self_obj, is_transition=True)
                 last_reapply = now
             elif cur_mode != "game" and last_mode == "game":
-                _exit_game(self_obj, is_transition=True)
+                if runtime["in_game"]:
+                    _exit_game(self_obj, is_transition=True)
             elif cur_mode == "game":
-                _thermal_tick(_load_cfg(self_obj))
-                if now - last_reapply >= 6.0:
-                    _enter_game(self_obj, is_transition=False)
-                    last_reapply = now
+                cfg = _load_cfg(self_obj)
+                _thermal_tick(cfg)
+                pwr = _read_power_supply()
+                prev_ps = runtime.get("power_source")
+                if prev_ps == "ac" and pwr["source"] == "battery":
+                    _notify(_tr("GameTools — Battery Mode"), _tr("Charger unplugged! PL1 & MHz may be throttled on battery."))
+                    if hasattr(self_obj, "_log"):
+                        self_obj._log(_tr("Warning: charger unplugged while Game Mode is active."))
+                runtime["power_source"] = pwr["source"]
+                gm = _detect_gamemoded_status()
+                if not runtime.get("gamemoded_conflict") and gm["conflict"]:
+                    _notify(_tr("GameTools — gamemoded Conflict"), _tr("gamemoded is running concurrently. Disable gamemoderun to avoid governor & nice conflicts."))
+                    if hasattr(self_obj, "_log"):
+                        self_obj._log(_tr("Warning: gamemoded detected running concurrently."))
+                runtime["gamemoded_conflict"] = bool(gm["conflict"])
+                if runtime["thermal_state"] == "normal":
+                    if now - last_reapply >= 15.0 and _needs_perf_reapply(cfg):
+                        _enter_game(self_obj, is_transition=False)
+                        last_reapply = now
+                    elif now - last_reapply >= 60.0 and (cfg.get("boost_game_threads", True) or cfg.get("demote_bg_apps", True)):
+                        _enter_game(self_obj, is_transition=False)
+                        last_reapply = now
             last_mode = cur_mode
             self_obj.stop_event.wait(2.0)
 
@@ -2850,7 +3074,7 @@ def _gbp_install_daemon_hooks() -> None:
                     raw_min = int(req.get("min_mhz", 0) or 0)
                     raw_max = int(req.get("max_mhz", 0) or 0)
                 except (TypeError, ValueError):
-                    return {"ok": False, "error": "Angka MHz tidak valid"}
+                    return {"ok": False, "error": _tr("Invalid MHz value")}
                 mn, mx = _normalize_cpu_pair(raw_min, raw_max)
                 cfg["cpu_min_mhz"] = mn
                 cfg["cpu_max_mhz"] = mx
@@ -2916,6 +3140,8 @@ def _gbp_install_daemon_hooks() -> None:
                 return _build_status(self_obj)
             if cmd == "pro_revert_now":
                 _exit_game(self_obj, is_transition=True)
+                if getattr(self_obj, "mode", "idle") == "game":
+                    orig_handle(self_obj, {"cmd": "rollback"})
                 return _build_status(self_obj)
             if cmd == "pro_kill_legacy":
                 return {"ok": True, "killed": _kill_legacy()}
@@ -2928,10 +3154,16 @@ def _gbp_install_daemon_hooks() -> None:
                 return {"ok": rc == 0, "enabled": en, "error": err}
 
         prev_mode = getattr(self_obj, "mode", "idle")
+        pre_pp = None
+        req_cmd = req.get("cmd") if isinstance(req, dict) else None
+        if prev_mode != "game" and req_cmd in ("set_mode", "toggle_game", "launch_game") and getattr(self_obj, "power_profiles_available", None) and hasattr(self_obj, "_get_power_profile"):
+            pre_pp = self_obj._get_power_profile(force=True)
         resp = orig_handle(self_obj, req)
         new_mode = getattr(self_obj, "mode", "idle")
         if new_mode != prev_mode:
             if new_mode == "game":
+                if pre_pp in ("balanced", "power-saver", "performance"):
+                    runtime["saved_pp"] = pre_pp
                 def _delayed_enter() -> None:
                     _time.sleep(0.25)
                     if getattr(self_obj, "mode", "idle") == "game":
